@@ -37,6 +37,13 @@ struct Group {
     count: usize,
     cooldown: u32,
     pair: usize,
+    due: [u32; 4],
+    paired: Option<(usize, usize, u32)>,
+    rally: Option<ball::Rally>,
+    ball: Box<ball::Ball>,
+    last: std::time::Instant,
+    next_game: u32,
+    fixed: Music,
 }
 fn meet(a: &mut AppState, b: &mut AppState) {
     let x = (a.x + b.x) * 0.5;
@@ -61,10 +68,17 @@ unsafe extern "C" fn sync(data: Gpointer) -> Gboolean {
     for (i, pet) in g.pets.iter().enumerate() {
         let win = {
             let mut p = pet.borrow_mut();
-            p.dance = music && PLAYING.load(Relaxed);
+            if count != g.count && p.music != Music::Off {
+                p.music = Music::Off;
+                p.state = State::Sit;
+                p.state_timer = 0.5;
+            }
             if count != g.count && p.state == State::Meet {
                 p.state = State::Sit;
                 p.state_timer = 0.5;
+            }
+            if i >= count && p.grab.down {
+                p.drop_pet();
             }
             p.window
         };
@@ -73,8 +87,79 @@ unsafe extern "C" fn sync(data: Gpointer) -> Gboolean {
         }
     }
     if g.count != count {
-        g.cooldown = 3;
+        g.cooldown = 48;
+        g.next_game = 24;
+        g.paired = None;
+        g.due = [0; 4];
+        if g.rally.is_some() {
+            g.finish_game();
+        }
         g.count = count;
+    }
+    let listening = music && PLAYING.load(Relaxed);
+    let fixed = if listening {
+        g.pets[0].borrow().cfg.music_mode
+    } else {
+        Music::Off
+    };
+    if fixed != g.fixed {
+        g.fixed = fixed;
+        g.paired = None;
+        g.due = [0; 4];
+        music::arrange(&g.pets[..count], Music::Off);
+    }
+    if fixed != Music::Off {
+        if g.rally.is_some() {
+            g.finish_game();
+        }
+        if !g.pets[..count].iter().any(|p| {
+            let st = p.borrow();
+            st.grab.down || st.grab.falling || st.grab.landed
+        }) {
+            music::arrange(&g.pets[..count], fixed);
+        }
+        return 1;
+    }
+    if g.pets[..count].iter().any(|p| {
+        let st = p.borrow();
+        st.grab.down || st.grab.falling || st.grab.landed
+    }) {
+        return 1;
+    }
+    if !listening {
+        g.paired = None;
+        g.due = [0; 4];
+        music::arrange(&g.pets[..count], Music::Off);
+    }
+    if count > 1 && g.rally.is_none() && g.paired.is_none() {
+        g.next_game = g.next_game.saturating_sub(1);
+        if g.next_game == 0 {
+            let available: Vec<_> = (0..count)
+                .filter(|&i| {
+                    let p = g.pets[i].borrow();
+                    matches!(
+                        p.state,
+                        State::Walk | State::Run | State::Sit | State::Music
+                    ) && p.reaction == 0.
+                })
+                .collect();
+            if available.len() >= 2 {
+                let mut ids = available;
+                let k = g.pets[0].borrow_mut().rng.next_u32() as usize % ids.len();
+                let i = ids.swap_remove(k);
+                let j = ids[g.pets[0].borrow_mut().rng.next_u32() as usize % ids.len()];
+                let mut a = g.pets[i].borrow_mut();
+                let mut b = g.pets[j].borrow_mut();
+                g.rally = Some(ball::Rally::start([i, j], &mut a, &mut b));
+            }
+        }
+    }
+    if listening {
+        g.music();
+        return 1;
+    }
+    if g.rally.is_some() {
+        return 1;
     }
     if count < 2 {
         return 1;
@@ -100,7 +185,7 @@ unsafe extern "C" fn sync(data: Gpointer) -> Gboolean {
         };
         if free(&a) && free(&b) {
             meet(&mut a, &mut b);
-            g.cooldown = 60;
+            g.cooldown = 104 + a.rng.next_u32() % 100;
             g.pair += 1;
         }
     }
@@ -140,10 +225,18 @@ pub unsafe fn start(app: *mut GtkApplication) {
         count: 0,
         cooldown: 3,
         pair: 0,
+        due: [0; 4],
+        paired: None,
+        rally: None,
+        ball: ball::Ball::new(app),
+        last: std::time::Instant::now(),
+        next_game: 32,
+        fixed: Music::Off,
     }))
     .cast();
     sync(data);
     g_timeout_add(250, sync, data);
+    g_timeout_add(25, physics, data);
 }
 
 #[cfg(test)]
@@ -156,6 +249,13 @@ mod tests {
             count: 2,
             cooldown: 0,
             pair: 0,
+            due: [0; 4],
+            paired: None,
+            rally: None,
+            ball: Box::default(),
+            last: std::time::Instant::now(),
+            next_game: 999,
+            fixed: Music::Off,
         };
         for x in [220., 1420.] {
             let mut p = AppState::new(ptr::null_mut());
@@ -192,4 +292,123 @@ mod tests {
             assert_eq!(playing(), expected == "yes");
         }
     }
+}
+
+impl Group {
+    fn music(&mut self) {
+        if let Some((i, j, t)) = self.paired {
+            if t > 0 {
+                self.paired = Some((i, j, t - 1));
+            } else {
+                self.paired = None;
+                music::arrange(&[self.pets[i], self.pets[j]], Music::Off);
+                self.due[i] = 3;
+                self.due[j] = 9;
+            }
+        }
+        for i in 0..self.count {
+            let pet = self.pets[i];
+            if self.due[i] > 0 {
+                self.due[i] -= 1;
+                continue;
+            }
+            let free = |p: &AppState| {
+                matches!(
+                    p.state,
+                    State::Walk | State::Run | State::Sit | State::Music
+                ) && p.music != Music::Duo
+                    && p.reaction == 0.
+            };
+            if !free(&pet.borrow()) {
+                continue;
+            }
+            if self.count > 1
+                && self.paired.is_none()
+                && self.rally.is_none()
+                && self.next_game > 48
+                && pet.borrow_mut().rng.f64() < 0.14
+            {
+                let offset = pet.borrow_mut().rng.next_u32() as usize % self.count;
+                if let Some(j) = (0..self.count)
+                    .map(|n| (n + offset) % self.count)
+                    .find(|&j| i != j && free(&self.pets[j].borrow()))
+                {
+                    music::arrange(&[pet, self.pets[j]], Music::Duo);
+                    self.paired = Some((i, j, 32 + pet.borrow_mut().rng.next_u32() % 24));
+                    continue;
+                }
+            }
+            let mut p = pet.borrow_mut();
+            let others_listen =
+                (0..self.count).any(|j| i != j && self.pets[j].borrow().music == Music::Listen);
+            let r = p.rng.f64();
+            let mode = if r < 0.23 {
+                Music::Off
+            } else if r < if others_listen { 0.34 } else { 0.68 } {
+                Music::Listen
+            } else {
+                Music::Solo
+            };
+            self.due[i] = if mode == Music::Off {
+                14 + p.rng.next_u32() % 24
+            } else {
+                24 + p.rng.next_u32() % 41
+            };
+            drop(p);
+            music::arrange(&[pet], mode);
+        }
+    }
+    unsafe fn finish_game(&mut self) {
+        self.ball.hide();
+        if let Some(game) = self.rally.take() {
+            for i in game.ids {
+                let mut p = self.pets[i].borrow_mut();
+                if p.state == State::Pass {
+                    p.state = State::Sit;
+                    p.state_timer = p.rng.range(0.35, 2.4);
+                    p.next_play = p.t + p.rng.range(15., 47.);
+                }
+                self.due[i] = p.rng.next_u32() % 11;
+            }
+        }
+        self.next_game = 116 + self.pets[0].borrow_mut().rng.next_u32() % 128;
+        self.cooldown = 40;
+    }
+}
+unsafe extern "C" fn physics(data: Gpointer) -> Gboolean {
+    let g = &mut *(data as *mut Group);
+    let dt = g.last.elapsed().as_secs_f64().min(0.08);
+    g.last = std::time::Instant::now();
+    for i in 0..g.count {
+        // Remember contact even if the player runs after the ball before touchdown.
+        if g.pets[i].borrow().grab.falling {
+            let near = social::nearby(&g.pets[..g.count], i, g.rally.is_none());
+            g.pets[i].borrow_mut().grab.neighbour = near;
+        }
+        if !g.pets[i].borrow().grab.landed {
+            continue;
+        }
+        g.pets[i].borrow_mut().grab.landed = false;
+        if g.fixed == Music::Off {
+            if let Some(game) =
+                social::landed(&g.pets[..g.count], i, &mut g.ball, g.rally.is_none())
+            {
+                g.rally = Some(game);
+            }
+            g.cooldown = g.cooldown.max(13);
+        }
+    }
+    if let Some(game) = &mut g.rally {
+        let [i, j] = game.ids;
+        let active = game.tick(
+            &mut g.ball,
+            &mut g.pets[i].borrow_mut(),
+            &mut g.pets[j].borrow_mut(),
+            dt,
+        );
+        if !active {
+            g.finish_game();
+        }
+    }
+    1
 }

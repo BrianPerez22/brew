@@ -99,7 +99,7 @@ class Panel(Gtk.Application):
         header.set_title_widget(label(""))
         win.set_titlebar(header)
         win.connect("close-request",self.close)
-        root=box(True,13)
+        root=box(True,10)
         root.set_margin_start(22); root.set_margin_end(22);root.set_margin_bottom(17)
         win.set_child(root)
         hero=box(False,10,"hero")
@@ -109,10 +109,34 @@ class Panel(Gtk.Application):
         intro.append(label("Brew","title"))
         intro.append(label("Tu compañero de escritorio","small"))
         hero.append(intro)
-        self.pet=picture("auto",136,86)
-        hero.append(self.pet)
+        self.pet=picture("auto",110,70)
+        self.pet.set_hexpand(False)
+        self.pet.set_halign(Gtk.Align.END)
+        self.pet.set_valign(Gtk.Align.CENTER)
+        frame=Gtk.Overlay()
+        frame.set_size_request(125,80)
+        frame.add_overlay(self.pet)
+        hero.append(frame)
         root.append(hero)
-        root.append(label("ESTILO","section"))
+        self.selected=1
+        self.buttons={}
+        self.tabs=[]
+        self.loading=True
+        self.styles={i:cfg.get(f"theme_{i}",cfg.get("theme","auto")) for i in range(1,5)}
+        row=box(False,8)
+        heading=label("ESTILO DE","section")
+        heading.set_hexpand(True)
+        row.append(heading)
+        for i in range(1,5):
+            tab=Gtk.ToggleButton(label=f"Brew {i}")
+            tab.add_css_class("choice")
+            if self.tabs:tab.set_group(self.tabs[0])
+            tab.set_active(i==1)
+            tab.set_visible(i<=cfg.get("count",1))
+            tab.connect("toggled",lambda w,n=i:self.select(n) if w.get_active() else None)
+            self.tabs.append(tab)
+            row.append(tab)
+        root.append(row)
         styles=box(False,8);styles.set_homogeneous(True)
         theme=cfg.get("theme","auto")
         if theme in ("rojo","otonal"):theme="otoñal"
@@ -125,12 +149,13 @@ class Panel(Gtk.Application):
             if first:btn.set_group(first)
             else:first=btn
             btn.set_active(key==theme)
+            self.buttons[key]=btn
             btn.connect("toggled",self.style_changed,key)
             styles.append(btn)
-        self.pet.set_filename(str(assets/(theme+".png")))
+        self.select(1)
         root.append(styles)
         root.append(label("En automático, Winter se activa en diciembre. El resto del año sigue tu fondo.","small"))
-        movement=box(True,12,"card")
+        movement=box(True,9,"card")
         count=box(False,7)
         title=label("Zorritos");title.set_hexpand(True);count.append(title)
         first=None
@@ -141,7 +166,7 @@ class Panel(Gtk.Application):
             if first:btn.set_group(first)
             else:first=btn
             btn.set_active(cfg.get("count",1)==n)
-            btn.connect("toggled",lambda b,v=n:self.change("count",v) if b.get_active() else None)
+            btn.connect("toggled",lambda b,v=n:self.set_count(v) if b.get_active() else None)
             count.append(btn)
         movement.append(count)
         movement.append(Gtk.Separator())
@@ -159,24 +184,72 @@ class Panel(Gtk.Application):
         changed(slider,True)
         slider.connect("value-changed",changed)
         speed.append(label("Velocidad"));speed.append(slider);speed.append(value)
-        movement.append(speed);root.append(movement)
-        options=box(True,14,"card")
-        for k,title,hint in [("music","Bailar con la música","Reacciona al reproducir música o video compatible."),("layer","Encima de las aplicaciones","Desactívalo para verlo solo en el escritorio.")]:
-            if k=="layer":options.append(Gtk.Separator())
+        movement.append(speed)
+        size=box(False,12)
+        sizevalue=label("","section")
+        sizevalue.set_width_chars(6)
+        scale=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,35,100,1)
+        scale.set_hexpand(True)
+        scale.set_value(cfg.get("scale",0.68)*100)
+        scale.add_mark(68,Gtk.PositionType.BOTTOM,None)
+        def resize(w,initial=False):
+            v=round(w.get_value())
+            sizevalue.set_text(f"{v} %")
+            if not initial:self.change("scale",v/100)
+        resize(scale,True)
+        scale.connect("value-changed",resize)
+        size.append(label("Tamaño"));size.append(scale);size.append(sizevalue)
+        movement.append(size)
+        root.append(movement)
+        options=box(True,9,"card")
+        for k,title,hint in [("music","Reaccionar a la música","La animación elegida solo se usa durante la reproducción."),("drag","Arrastrar a Brew","Mantén pulsado y mueve el ratón. Suelta para dejarlo ahí."),("layer","Encima de las aplicaciones","Desactívalo para verlo solo en el escritorio.")]:
+            if k!="music":options.append(Gtk.Separator())
             row=box(False,14);text=box(True,3);text.set_hexpand(True)
             text.append(label(title));text.append(label(hint,"small"))
             toggle=Gtk.Switch(valign=Gtk.Align.CENTER)
-            toggle.set_active(cfg.get(k)=="overlay" if k=="layer" else cfg.get(k,False))
+            toggle.set_active(cfg.get(k)=="overlay" if k=="layer" else cfg.get(k,k=="drag"))
             toggle.connect("notify::active",lambda w,_,key=k:self.change(key,("overlay" if w.get_active() else "bottom") if key=="layer" else w.get_active()))
             row.append(text);row.append(toggle);options.append(row)
+            if k=="music":
+                modes=box(False,5)
+                modes.set_homogeneous(True)
+                first=None
+                for key,caption in [("auto","Aleatorio"),("solo","Bailar"),("listen","Quietos"),("duo","En pareja")]:
+                    b=Gtk.ToggleButton(label=caption)
+                    b.add_css_class("choice")
+                    if first:b.set_group(first)
+                    else:first=b
+                    b.set_active(cfg.get("music_mode","auto")==key)
+                    b.connect("toggled",lambda button,v=key:self.change("music_mode",v) if button.get_active() else None)
+                    if key=="listen":b.set_tooltip_text("Se quedan sentados con audífonos, sin juegos ni desplazamientos.")
+                    if key=="duo":b.set_tooltip_text("Si queda uno sin pareja, bailará solo.")
+                    modes.append(b)
+                modes.set_sensitive(toggle.get_active())
+                toggle.connect("notify::active",lambda w,_:modes.set_sensitive(w.get_active()))
+                options.append(modes)
         root.append(options)
         self.status=label("●   Los cambios se aplican automáticamente","live")
         root.append(self.status)
         win.present()
+    def set_count(self,n):
+        for i,tab in enumerate(self.tabs,1):
+            tab.set_visible(i<=n)
+        if self.selected>n:self.tabs[0].set_active(True)
+        self.change("count",n)
+    def select(self,n):
+        self.selected=n
+        key=self.styles[n]
+        if key in ("rojo","otonal"):key="otoñal"
+        if key not in self.buttons:key="auto"
+        self.loading=True
+        self.buttons[key].set_active(True)
+        self.pet.set_filename(str(assets/(key+".png")))
+        self.loading=False
     def style_changed(self,b,key):
-        if b.get_active():
+        if b.get_active() and not self.loading:
             self.pet.set_filename(str(assets/(key+".png")))
-            self.change("theme",key)
+            self.styles[self.selected]=key
+            self.change(f"theme_{self.selected}",key)
 
 if __name__=="__main__":
     Panel().run()

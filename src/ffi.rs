@@ -247,6 +247,7 @@ extern "C" {
 }
 
 extern "C" {
+    pub fn gtk_gesture_drag_new() -> Gpointer;
     pub fn gtk_gesture_click_new() -> Gpointer;
     pub fn gtk_widget_add_controller(widget: *mut GtkWidget, controller: Gpointer);
     pub fn cairo_region_union_rectangle(r: *mut CairoRegionT, rect: *const GdkRectangle) -> c_int;

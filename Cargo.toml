@@ -1,6 +1,6 @@
 [package]
 name = "brew"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Interactive desktop fox companion for Wayland/Hyprland written in zero-dependency Rust + GTK4 + gtk4-layer-shell + Cairo"
 license = "MIT"

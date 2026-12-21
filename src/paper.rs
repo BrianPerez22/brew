@@ -181,9 +181,8 @@ impl Paper {
             for i in y * self.w..(y + 1) * self.w {
                 self.paper[i] = match self.ink[i] {
                     0 => 0,
-                    INK | 0xfffdf0 | 0xdd1635 | 0xff3950 | 0xffffff | 0xd6efff => {
-                        0xff000000 | self.ink[i]
-                    }
+                    0x292447 | 0x8666e8 | 0x8ef9ff | INK | 0xfffdf0 | 0xdd1635 | 0xff3950
+                    | 0xffffff | 0xd6efff => 0xff000000 | self.ink[i],
                     0xabcdef => 0xff000000 | colors[0],
                     _ => 0xff000000 | body,
                 };
@@ -222,20 +221,21 @@ fn posture(st: &AppState) -> (V, V, f64) {
     let sit = st.sit_blend;
     let nap = st.sleep_blend;
     let stride = (1. - sit - nap).max(0.);
-    let bounce = if st.state == State::Leap {
-        let p = st.leap_t;
-        let compression = if p < 0. {
-            1. + p * st.leap_dur / 0.36
+    let bounce = -11. * st.grab.squash
+        + if st.state == State::Leap {
+            let p = st.leap_t;
+            let compression = if p < 0. {
+                1. + p * st.leap_dur / 0.36
+            } else {
+                (p - 1.) * st.leap_dur / 0.18
+            };
+            -7. * (PI * compression.clamp(0., 1.)).sin()
         } else {
-            (p - 1.) * st.leap_dur / 0.18
+            (st.gait_phase * 2.).cos() * (1.9 + st.run_blend * 2.6) * stride
         };
-        -7. * (PI * compression.clamp(0., 1.)).sin()
-    } else {
-        (st.gait_phase * 2.).cos() * (1.9 + st.run_blend * 2.6) * stride
-    };
     let breath = st.breath_phase.sin()
         + if dancing(st) {
-            5. * (st.t * 12.).sin()
+            (if st.music == Music::Listen { 1.7 } else { 6. }) * (st.beat() * 2.).sin()
         } else {
             0.
         };
@@ -255,7 +255,13 @@ fn posture(st: &AppState) -> (V, V, f64) {
             + breath,
         0.,
     );
-    (hip, neck, stride)
+    let held = st.grab.amount;
+    let lean = st.grab.sway * st.yaw.cos();
+    (
+        hip.mix(V(-8. + lean, 39., 0.), held),
+        neck.mix(V(0., 76., 0.), held),
+        stride * (1. - held),
+    )
 }
 
 fn tail(st: &AppState, u: f64) -> V {
@@ -278,7 +284,11 @@ fn tail(st: &AppState, u: f64) -> V {
             -10. * (u * PI * 0.6).sin() + 7. * u.powi(5),
             -19. * (1. - theta.cos()),
         );
-    movement.mix(curl, idle)
+    let swing = (st.t * 4. - u * 2.).sin() * 8. + st.grab.sway * st.yaw.cos();
+    movement.mix(curl, idle).mix(
+        base + V(-48. * u + swing * u, -36. * u + 9. * u.powi(4), 6. * u),
+        st.grab.amount,
+    )
 }
 
 pub fn tip(st: &AppState) -> (f64, f64) {
@@ -291,7 +301,8 @@ pub fn tip(st: &AppState) -> (f64, f64) {
 
 impl Paper {
     unsafe fn shadows(&self, cr: *mut CairoT, st: &AppState) {
-        let height = st.jump_height() / st.cfg.scale;
+        let height = (st.jump_height() + st.grab.altitude(st.y)) / st.cfg.scale
+            + if st.grab.held { 68. } else { 0. };
         let fade = 1. / (1. + height / 68.);
         let softness = 1. - fade;
         let spot = |point: V, rx: f64, ry: f64, alpha: f64| {
@@ -396,9 +407,25 @@ impl Paper {
                 );
                 paw = paw.mix(V(if front { 41. } else { -9. }, 5., side * 12.), nap);
                 if front && side == st.facing && st.state == State::Play {
-                    let (tap, _, _, _) = toy(st);
+                    let tap = st.tap;
                     paw = paw.mix(V(35., 13., side * 11.), tap);
                 }
+                if front && side == st.facing && st.state == State::Pass {
+                    paw = paw.mix(V(41., 13., side * 11.), st.tap);
+                }
+                if front && dancing(st) && st.music != Music::Listen {
+                    let wave = (st.beat().sin() * side).max(0.);
+                    paw = paw + V(9. * wave, 16. * wave, side * 6. * wave);
+                }
+                let dangling = base
+                    + V(
+                        if front { 24. } else { -6. }
+                            + 3. * (st.t * 5. + side).sin()
+                            + st.grab.sway * st.yaw.cos() * 0.4,
+                        if front { -36. } else { -33. },
+                        side * 3.,
+                    );
+                paw = paw.mix(dangling, st.grab.amount);
                 self.feet[(side > 0.) as usize * 2 + front as usize] = paw + V(2., 0., 0.);
                 let knee = base.mix(paw, 0.5) + V(-sign * (5. + lift * 0.3 + sit * 4.), 2., 0.);
                 let ankle = knee.mix(paw, 0.48);
@@ -421,18 +448,38 @@ impl Paper {
         ]);
         self.oval(neck, V(19., 22., 19.), 0., amber);
         self.oval(neck + V(10., -4., 0.), V(14., 20., 16.), 0., WHITE);
-        let look = st.feel() * if st.mood == 2 { 0.55 } else { 0. }
-            + 0.32 * (st.t * 1.65).sin() * (1. - run)
-            - nap * 0.85;
+        let look = if st.cuddle > 0. {
+            st.facing * (0.58 + 0.08 * (st.cuddle * 2.4).sin())
+        } else {
+            st.feel() * if st.mood == 2 { 0.55 } else { 0. }
+                + 0.32 * (st.t * 1.65).sin() * (1. - run)
+                - nap * 0.85
+        };
+        if st.grab.amount > 0. {
+            let k = st.grab.amount;
+            self.tube(&[
+                (neck + V(-10., 1., 0.), 13., fur),
+                (neck + V(-13., 23. * k, 0.), 9., fur),
+                (neck + V(-16., 44. * k, 0.), 2.5, fur),
+            ]);
+        }
+        let nuzzle = if st.cuddle > 0. {
+            (st.cuddle * 3.).min(1.) * (5. + 3. * (st.cuddle * 2.4).sin())
+        } else {
+            0.
+        };
         let h = neck
             + V(
-                10. - sit * 6.,
-                23. - nap * 22. + 1.1 * (st.t * 3.).sin(),
-                -nap * 12.,
+                10. - sit * 6. + st.grab.amount * 14. + nuzzle,
+                23. - st.grab.amount * 13. - nap * 22. + 1.1 * (st.t * 3.).sin(),
+                if st.cuddle > 0. { 0. } else { -nap * 12. },
             );
-        let pitch = if st.state == State::Play {
-            let (_, _, height, visible) = toy(st);
-            (0.47 - 0.008 * height) * visible
+        let pitch = if st.grab.amount > 0. {
+            0.28 * st.grab.amount
+        } else if st.state == State::Pass {
+            0.29 - st.watch * 0.005
+        } else if st.state == State::Play {
+            0.43 - 0.006 * st.watch
         } else {
             0.
         };
@@ -451,11 +498,27 @@ impl Paper {
             self.oval(at(0., 20., 0.), V(24., 6., 26.), look, 0xffffff);
             self.oval(pom, V(8., 8., 8.), 0., 0xffffff);
         }
+        if st.music == Music::Listen {
+            for side in [-1., 1.] {
+                self.tube(&[
+                    (at(1., 1., side * 32.), 3., 0x292447),
+                    (at(2., 21., side * 31.), 3., 0x292447),
+                    (at(4., 32., side * 19.), 3., 0x292447),
+                    (at(4., 35., 0.), 3., 0x292447),
+                ]);
+                self.oval(at(2., 2., side * 31.), V(13., 15., 7.), look, 0x292447);
+                self.oval(at(2., 2., side * 36.), V(10., 12., 5.), look, 0x8666e8);
+                self.oval(at(2., 2., side * 40.), V(5., 6., 2.), look, 0x8ef9ff);
+            }
+        }
         // Broad cheek tufts, tapered snout and ears assembled like folded card.
         self.oval(h, V(25., 25., 30.), look, fur);
         for s in [-1., 1.] {
-            let twitch = if dancing(st) { (st.t * 12.).cos() } else { 0. }
-                + st.ear_twitch * s
+            let twitch = if dancing(st) {
+                (st.beat() * 2.).cos()
+            } else {
+                0.
+            } + st.ear_twitch * s
                 + st.feel()
                     * match st.mood {
                         0 => -0.7,
@@ -559,7 +622,7 @@ pub unsafe fn paint(cr: *mut CairoT, st: &AppState) {
     cairo_restore(cr);
     cairo_surface_destroy(surf);
     if st.state == State::Play {
-        draw_ball(cr, st);
+        st.solo.paint(st, cr);
     }
     if dancing(st) {
         cairo_save(cr);
@@ -568,10 +631,34 @@ pub unsafe fn paint(cr: *mut CairoT, st: &AppState) {
         for i in 0..2 {
             let phase = (st.t * 0.9 + i as f64 * 0.5).fract();
             cairo_set_source_rgba(cr, 0.55, 0.86, 1., (PI * phase).sin());
-            cairo_move_to(cr, 55. + 12. * (phase * 6.).sin(), -70. - 60. * phase);
-            cairo_show_text(cr, c"♪".as_ptr());
+            cairo_save(cr);
+            cairo_translate(cr, 55. + 12. * (phase * 6.).sin(), -70. - 60. * phase);
+            cairo_rotate(cr, 0.18);
+            cairo_arc(cr, 0., 0., 4.2, 0., 2. * PI);
+            cairo_fill(cr);
+            cairo_set_line_width(cr, 2.7);
+            cairo_move_to(cr, 3., 0.);
+            cairo_line_to(cr, 3., -17.);
+            cairo_curve_to(cr, 5., -12., 11., -14., 10., -7.);
+            cairo_stroke(cr);
+            cairo_restore(cr);
         }
         cairo_restore(cr);
+    }
+    if st.cuddle > 0. && st.facing > 0. {
+        let age = (st.cuddle - 0.5).max(0.) % 3.6;
+        if age > 0. && age < 1.65 {
+            cairo_save(cr);
+            cairo_translate(cr, 60. + 4. * (age * 4.).sin(), -64. - age * 23.);
+            let a = (PI * age / 1.65).sin();
+            cairo_scale(cr, 0.7 * a, 0.7 * a);
+            cairo_set_source_rgba(cr, 1., 0.28, 0.42, a);
+            cairo_move_to(cr, 0., 12.);
+            cairo_curve_to(cr, -29., -7., -8., -19., 0., -7.);
+            cairo_curve_to(cr, 8., -19., 29., -7., 0., 12.);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
     }
     emote(cr, st);
 }
@@ -631,29 +718,8 @@ unsafe fn emote(cr: *mut CairoT, st: &AppState) {
     cairo_restore(cr);
 }
 
-// Each catch coincides with the front paw reaching the ball.
-fn toy(st: &AppState) -> (f64, f64, f64, f64) {
-    let age = 6. - st.state_timer;
-    let visible = ((age - 0.5) * 5.).min(st.state_timer * 5.).clamp(0., 1.);
-    let p = ((age - 0.8) / 1.6).clamp(0., 3.).rem_euclid(1.);
-    let arc = 4. * p * (1. - p);
-    let tap = (1. - p.min(1. - p) * 6.).max(0.) * visible;
-    (
-        tap,
-        49. + arc * 35.,
-        arc * (if st.snow && st.cfg.december { 32. } else { 48. }),
-        visible,
-    )
-}
-unsafe fn draw_ball(cr: *mut CairoT, st: &AppState) {
-    let (_, distance, height, a) = toy(st);
-    if a <= 0. {
-        return;
-    }
-    let snow = st.cfg.december && st.snow;
-    let center = V(distance, 0., 11. * st.facing).yaw(st.yaw);
+pub unsafe fn sphere(cr: *mut CairoT, snow: bool, height: f64, a: f64, spin: f64) {
     cairo_save(cr);
-    cairo_translate(cr, center.0, center.2 * 0.2);
     cairo_save(cr);
     cairo_scale(cr, 16. + height * 0.1, 4.);
     wc_radial_bloom(
@@ -675,7 +741,7 @@ unsafe fn draw_ball(cr: *mut CairoT, st: &AppState) {
     dot(0., 0., 12., if snow { 0x91c9ec } else { 0xc53a54 });
     dot(-1., -1.5, 10.5, if snow { 0xf4fcff } else { 0xff7648 });
     cairo_save(cr);
-    cairo_rotate(cr, st.facing * (distance - 49.) / 12.);
+    cairo_rotate(cr, spin);
     if snow {
         for (x, y, r) in [(5., 2., 1.7), (-4., 5., 1.2), (2., -5., 1.)] {
             dot(x, y, r, 0xc5eaff);
@@ -693,5 +759,7 @@ unsafe fn draw_ball(cr: *mut CairoT, st: &AppState) {
 }
 
 fn dancing(st: &AppState) -> bool {
-    st.dance && st.reaction == 0. && !matches!(st.state, State::Sleep | State::Leap | State::Play)
+    st.music != Music::Off
+        && st.reaction == 0.
+        && !matches!(st.state, State::Sleep | State::Leap | State::Play)
 }

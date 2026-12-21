@@ -1,5 +1,10 @@
+mod ball;
 mod ffi;
+mod grab;
 mod group;
+mod music;
+mod social;
+use music::Music;
 mod paper;
 
 use ffi::*;
@@ -132,6 +137,9 @@ fn json_bool(src: &str, key: &str) -> Option<bool> {
 struct Config {
     count: usize,
     music: bool,
+    music_mode: Music,
+    drag: bool,
+    index: usize,
     december: bool,
     theme_mode: String,
     fondo_theme: String,
@@ -148,6 +156,9 @@ impl Default for Config {
         Self {
             count: 1,
             music: false,
+            music_mode: Music::Off,
+            drag: true,
+            index: 0,
             theme_mode: "auto".into(),
             december: false,
             fondo_theme: "rojo".into(),
@@ -185,8 +196,18 @@ impl Config {
         let cfg_path = PathBuf::from(&home).join(".config/zorrito/config.json");
         if let Ok(s) = fs::read_to_string(cfg_path) {
             self.count = json_f64(&s, "count").unwrap_or(1.).clamp(1., 4.) as usize;
+
+            self.music_mode = match json_str(&s, "music_mode").as_deref() {
+                Some("listen") => Music::Listen,
+                Some("duo") => Music::Duo,
+                Some("solo") => Music::Solo,
+                _ => Music::Off,
+            };
+            self.drag = json_bool(&s, "drag").unwrap_or(true);
             self.music = json_bool(&s, "music").unwrap_or(false);
-            if let Some(v) = json_str(&s, "theme") {
+            if let Some(v) =
+                json_str(&s, &format!("theme_{}", self.index + 1)).or_else(|| json_str(&s, "theme"))
+            {
                 self.theme_mode = v;
             }
             if let Some(v) = json_f64(&s, "scale") {
@@ -240,6 +261,8 @@ struct ZNote {
 
 #[derive(Clone, Copy, PartialEq)]
 enum State {
+    Pass,
+    Music,
     Meet,
     Play,
     Walk,
@@ -251,6 +274,9 @@ enum State {
 
 const ANGRY: usize = 4;
 struct AppState {
+    solo: ball::Solo,
+    cuddle: f64,
+    grab: grab::Grab,
     cfg: Config,
     paper: RefCell<paper::Paper>,
     rng: Rng,
@@ -274,7 +300,10 @@ struct AppState {
     facing: f64,
     visual_facing: f64,
     state: State,
-    dance: bool,
+    music: Music,
+    tap: f64,
+    watch: f64,
+    tempo: f64,
     greeting: bool,
     snow: bool,
     next_play: f64,
@@ -320,6 +349,9 @@ impl AppState {
             | 1;
         Self {
             cfg,
+            grab: grab::Grab::default(),
+            solo: ball::Solo::default(),
+            cuddle: 0.,
             paper: RefCell::new(paper::Paper::new(1.25)),
             rng: Rng(seed),
             width: 1920.0,
@@ -340,7 +372,10 @@ impl AppState {
             facing: 1.0,
             visual_facing: 1.0,
             state: State::Run,
-            dance: false,
+            music: Music::Off,
+            tap: 0.,
+            watch: 0.,
+            tempo: 1.,
             greeting: false,
             snow: false,
             next_play: 5.,
@@ -390,7 +425,7 @@ impl AppState {
     }
 
     fn win_w(&self) -> f64 {
-        360.0 * self.cfg.scale.max(0.6)
+        360.0 * self.cfg.scale.max(1.)
     }
 
     fn jump_height(&self) -> f64 {
@@ -403,7 +438,7 @@ impl AppState {
     }
 
     fn win_h(&self) -> f64 {
-        220.0 * self.cfg.scale.max(0.6)
+        220.0 * self.cfg.scale.max(1.)
     }
 
     fn win_origin_x(&self) -> f64 {
@@ -451,10 +486,16 @@ impl AppState {
 
     fn play(&mut self) {
         self.state = State::Play;
-        self.state_timer = 6.;
+        self.state_timer = self.rng.range(8., 12.);
         self.snow = self.cfg.december && !self.snow;
         self.next_play = self.t + self.rng.range(24., 42.);
         self.facing = if self.x < self.width * 0.5 { 1. } else { -1. };
+        self.solo = ball::Solo::new(
+            self.x + 44. * self.cfg.scale * self.facing,
+            self.y,
+            self.cfg.scale,
+            self.snow,
+        );
     }
     fn pick_next_state(&mut self) {
         if self.t >= self.next_play {
@@ -541,10 +582,16 @@ impl AppState {
     }
     fn step(&mut self, dt: f64) {
         self.t += dt;
+        self.tap = (self.tap - dt * 4.).max(0.);
         self.cfg_timer += dt;
         if self.cfg_timer >= 1.0 {
             self.cfg_timer = 0.0;
+            let old_scale = self.cfg.scale;
             self.cfg.reload_from_disk();
+            if old_scale != self.cfg.scale && self.state != State::Leap {
+                self.y = self.y.clamp(self.min_y(), self.ground_y());
+                self.target_y = self.target_y.clamp(self.min_y(), self.ground_y());
+            }
             if self.cfg.layer_overlay != self.current_layer_overlay {
                 self.current_layer_overlay = self.cfg.layer_overlay;
                 unsafe {
@@ -562,6 +609,12 @@ impl AppState {
 
         let gy = self.ground_y();
         let sc = self.cfg.scale;
+        if self.state != State::Sleep {
+            self.cuddle = 0.;
+        }
+        if self.grab_step(dt) {
+            return;
+        }
         let old_x = self.x;
         let old_y = self.y;
 
@@ -593,7 +646,7 @@ impl AppState {
         }
         self.greeting = false;
         // Smooth continuous pose blending
-        let sit_tgt = if matches!(self.state, State::Sit | State::Play) {
+        let sit_tgt = if self.music == Music::Listen || self.state == State::Sit {
             1.0
         } else {
             0.0
@@ -635,7 +688,9 @@ impl AppState {
         // State movement
         self.state_timer -= dt;
         match self.state {
-            State::Meet => {
+            State::Music => self.move_to_music(dt),
+            State::Meet | State::Pass => {
+                self.target_x = self.target_x.clamp(self.min_x(), self.max_x());
                 let dx = self.target_x - self.x;
                 let dy = self.target_y - self.y;
                 let d = dx.hypot(dy);
@@ -719,12 +774,24 @@ impl AppState {
                     self.state_timer = 0.65;
                 }
             }
-            State::Sit | State::Play => {
+            State::Play => {
+                self.chase(dt);
+                if self.state_timer <= 0. {
+                    self.pick_next_state();
+                }
+            }
+            State::Sit => {
                 if self.state_timer <= 0.0 {
                     self.pick_next_state();
                 }
             }
             State::Sleep => {
+                if self.cuddle > 0. {
+                    self.cuddle += dt;
+                    let follow = (dt * 5.).min(1.);
+                    self.x += (self.target_x - self.x) * follow;
+                    self.y += (self.target_y - self.y) * follow;
+                }
                 self.z_accum += dt;
                 if self.z_accum >= 1.25 && self.znotes.len() < 6 {
                     self.z_accum = 0.0;
@@ -751,11 +818,19 @@ impl AppState {
         self.vy = (self.y - old_y) / dt.max(0.001);
         // Yaw follows the travel direction. Take the shortest arc, even across ±pi.
         let goal = match self.state {
+            State::Music => self.music_yaw(),
             State::Play => {
                 if self.facing > 0. {
                     0.32
                 } else {
                     PI - 0.32
+                }
+            }
+            State::Pass if self.vx.hypot(self.vy) < 1. => {
+                if self.facing > 0. {
+                    0.26
+                } else {
+                    PI - 0.26
                 }
             }
             State::Meet if self.vx.hypot(self.vy) < 1. => {
@@ -766,6 +841,13 @@ impl AppState {
                 }
             }
             State::Sit => PI * 0.5 + 0.65 * (self.t * 0.84).sin(),
+            State::Sleep if self.cuddle > 0. => {
+                if self.facing > 0. {
+                    0.75
+                } else {
+                    PI - 0.75
+                }
+            }
             State::Sleep => 0.74,
             State::Leap => (self.target_y - self.leap_sy).atan2(self.target_x - self.leap_sx),
             _ => self.vy.atan2(self.vx),
@@ -946,11 +1028,11 @@ unsafe extern "C" fn on_map(widget: *mut GtkWidget, data: Gpointer) {
 unsafe extern "C" fn pressed(_: Gpointer, _: i32, _: f64, _: f64, data: Gpointer) {
     let mut st = (*(data as *const RefCell<AppState>)).borrow_mut();
     st.greeting = false;
-    if matches!(st.state, State::Play | State::Meet) {
+    if matches!(st.state, State::Pass | State::Play | State::Meet) {
         st.state = State::Sit;
         st.state_timer = 0.8;
     }
-    if st.state == State::Sleep || st.sleep_blend > 0.55 {
+    if st.state != State::Music && (st.state == State::Sleep || st.sleep_blend > 0.55) {
         st.mood = ANGRY;
         st.state = State::Sit;
         st.state_timer = 1.2;
@@ -995,6 +1077,7 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
                 let mut geom = GdkRectangle::default();
                 gdk_monitor_get_geometry(mon, &mut geom);
                 if geom.width > 0 && geom.height > 0 {
+                    st.grab.origin = (geom.x as f64, geom.y as f64);
                     st.width = geom.width as f64;
                     st.height = geom.height as f64;
                 }
@@ -1002,8 +1085,18 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
             }
         }
         st.x = (st.width * (0.2 + index as f64 * 0.2)).clamp(st.min_x(), st.max_x());
-        st.target_x = st.width - st.x;
-        st.next_play += index as f64 * 3.;
+        st.cfg.index = index;
+        st.cfg.reload_from_disk();
+        st.t = st.rng.range(0., 45.);
+        st.tempo = st.rng.range(0.82, 1.22);
+        st.breath_phase = st.rng.range(0., 6.28);
+        st.gait_phase = st.rng.range(0., 6.28);
+        st.next_play = st.t + st.rng.range(12., 40.);
+        st.target_x = st.random_x();
+        st.state_timer = st.rng.range(2., 6.);
+        if st.rng.f64() < 0.55 {
+            st.state = State::Walk;
+        }
         st.y = st.ground_y();
         st.target_y = st.y;
         (
@@ -1035,16 +1128,7 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
     gtk_layer_set_margin(win, GTK_LAYER_SHELL_EDGE_TOP, init_my);
 
     let area = gtk_drawing_area_new();
-    let gesture = gtk_gesture_click_new();
-    g_signal_connect_data(
-        gesture,
-        c"pressed".as_ptr(),
-        std::mem::transmute(pressed as unsafe extern "C" fn(Gpointer, i32, f64, f64, Gpointer)),
-        state,
-        None,
-        0,
-    );
-    gtk_widget_add_controller(area, gesture);
+    grab::connect(area, state);
     gtk_drawing_area_set_draw_func(area, Some(on_draw), state, None);
     gtk_widget_add_tick_callback(area, Some(on_tick), state, None);
     let map_sig = CString::new("map").unwrap();

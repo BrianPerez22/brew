@@ -29,7 +29,9 @@ if [[ ! -f "$CFG_DIR/config.json" ]]; then
   "show_sparkles": true,
   "roam_full_screen": true,
   "count": 1,
-  "music": false
+  "music": false,
+  "music_mode": "auto",
+  "drag": true
 }
 JSON
     echo "==> Configuración inicial creada en $CFG_DIR/config.json"
