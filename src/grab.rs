@@ -20,7 +20,9 @@ pub struct Grab {
     pub sway: f64,
     pub origin: (f64, f64),
     pub start: (f64, f64),
-    pointer: (f64, f64),
+    pub(super) pointer: (f64, f64),
+    offset: (f64, f64),
+    last_x: f64,
     socket: Option<PathBuf>,
     elapsed: f64,
 }
@@ -66,24 +68,17 @@ impl AppState {
             self.znotes.clear();
             self.sparks.clear();
             self.blink_amt = 0.;
-            self.yaw = if self.yaw.cos() >= 0. {
-                0.64
-            } else {
-                PI - 0.64
-            };
-            self.tail_yaw = self.yaw;
+            self.crossing = false;
+            self.cuddle = 0.;
+            self.vx = 0.;
+            self.vy = 0.;
         }
-        let (x, y) = self
-            .grab
-            .socket
-            .as_ref()
-            .and_then(cursor)
-            .map(|(x, y)| (x - self.grab.origin.0, y - self.grab.origin.1))
-            .unwrap_or((
+        if self.grab.socket.is_none() {
+            self.grab.pointer = (
                 self.win_origin_x() + self.grab.start.0 + dx,
                 self.win_origin_y() + self.grab.start.1 + dy,
-            ));
-        self.grab.pointer = (x, y);
+            );
+        }
     }
     pub fn grab_step(&mut self, dt: f64) -> bool {
         if self.grab.down {
@@ -92,21 +87,46 @@ impl AppState {
                 self.grab_motion(0., 0.);
             }
             if self.grab.held {
+                if let Some((x, y)) = self.grab.socket.as_ref().and_then(cursor) {
+                    self.follow_pointer(x, y);
+                }
                 let (x, y) = self.grab.pointer;
                 let sc = self.cfg.scale;
+                let global_x = x + self.grab.origin.0;
+                let movement = (global_x - self.grab.last_x) / sc;
+                self.grab.last_x = global_x;
                 self.grab.sway =
-                    (self.grab.sway * (-dt * 7.).exp() + (self.x - x) * 0.36).clamp(-23., 23.);
-                self.x = (x + 16. * sc * self.yaw.cos()).clamp(70. * sc, self.width - 70. * sc);
-                self.y = (y + (118. + 3.2 * self.yaw.sin()) * sc)
-                    .clamp(145. * sc, self.height - 83. * sc);
-                self.grab.amount = (self.grab.amount + dt * 9.).min(1.);
-                self.run_blend = 0.;
-                self.sit_blend = 0.;
-                self.sleep_blend = 0.;
+                    (self.grab.sway * (-dt * 8.).exp() - movement * 0.36).clamp(-23., 23.);
+                self.grab.amount = (self.grab.amount + dt * 7.).min(1.);
+                let k = self.grab.amount;
+                let blend = k * k * (3. - 2. * k);
+                let yaw = if self.yaw.cos() >= 0. {
+                    0.64
+                } else {
+                    PI - 0.64
+                };
+                let delta = yaw - self.yaw;
+                self.yaw += delta.sin().atan2(delta.cos()) * (1. - (-dt * 17.).exp());
+                self.tail_yaw = self.yaw;
+                self.x = x + lerp(self.grab.offset.0, 16. * sc * self.yaw.cos(), blend);
+                self.y = y + lerp(
+                    self.grab.offset.1,
+                    (117.6 + 3.2 * self.yaw.sin()) * sc,
+                    blend,
+                );
+                let margin = (24. * sc).min(self.width / 2.);
+                self.x = self.x.clamp(margin, self.width - margin);
+                self.y = self
+                    .y
+                    .clamp((108. * sc).min(self.ground_y()), self.ground_y());
+                self.run_blend *= 1. - blend;
+                self.sit_blend *= 1. - blend;
+                self.sleep_blend *= 1. - blend;
             }
             return true;
         }
         self.grab.amount = (self.grab.amount - 4. * dt).max(0.);
+        self.grab.sway *= (-dt * 9.).exp();
         self.grab.squash = (self.grab.squash - 5. * dt).max(0.);
         if self.grab.recoil > 0. {
             self.grab.recoil -= dt;
@@ -114,6 +134,7 @@ impl AppState {
             self.y += (self.target_y - self.y) * (dt * 9.).min(1.);
         }
         if self.grab.falling {
+            self.x += (self.target_x - self.x) * (1. - (-dt * 12.).exp());
             self.grab.speed += 1420. * self.cfg.scale * dt;
             self.y += self.grab.speed * dt;
             if self.y >= self.grab.floor {
@@ -130,7 +151,6 @@ impl AppState {
             }
             return true;
         }
-        self.grab.sway *= (-dt * 9.).exp();
         false
     }
     pub fn drop_pet(&mut self) {
@@ -144,8 +164,8 @@ impl AppState {
             self.grab.bounced = false;
             self.state = State::Sit;
             self.state_timer = 2.5;
-            self.target_x = self.x;
-            self.target_y = self.y;
+            self.target_x = self.x.clamp(self.min_x(), self.max_x());
+            self.target_y = self.grab.floor;
             self.vx = 0.;
             self.vy = 0.;
         }
@@ -153,7 +173,11 @@ impl AppState {
 }
 unsafe extern "C" fn begin(_: Gpointer, x: f64, y: f64, data: Gpointer) {
     let mut st = (*(data as *const RefCell<AppState>)).borrow_mut();
+    let pointer = (st.win_origin_x() + x, st.win_origin_y() + y);
     st.grab = Grab {
+        pointer,
+        offset: (st.x - pointer.0, st.y - pointer.1),
+        last_x: pointer.0 + st.grab.origin.0,
         down: true,
         start: (x, y),
         origin: st.grab.origin,

@@ -12,7 +12,7 @@ pub fn nearby(pets: &[&RefCell<AppState>], i: usize, allow_game: bool) -> Option
             continue;
         }
         let b = cell.borrow();
-        if b.grab.down || b.grab.falling || b.reaction > 0. {
+        if a.screen != b.screen || b.grab.down || b.grab.falling || b.reaction > 0. {
             continue;
         }
         let distance = |bx: f64, by: f64| {

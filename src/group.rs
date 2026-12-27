@@ -33,6 +33,7 @@ fn playing() -> bool {
         })
 }
 struct Group {
+    app: Gpointer,
     pets: Vec<&'static RefCell<AppState>>,
     count: usize,
     cooldown: u32,
@@ -66,8 +67,12 @@ unsafe extern "C" fn sync(data: Gpointer) -> Gboolean {
     };
     LISTEN.store(music, Relaxed);
     for (i, pet) in g.pets.iter().enumerate() {
-        let win = {
+        if !g.app.is_null() {
+            screens::refresh(pet, g.app);
+        }
+        {
             let mut p = pet.borrow_mut();
+            p.cfg.count = count;
             if count != g.count && p.music != Music::Off {
                 p.music = Music::Off;
                 p.state = State::Sit;
@@ -80,10 +85,12 @@ unsafe extern "C" fn sync(data: Gpointer) -> Gboolean {
             if i >= count && p.grab.down {
                 p.drop_pet();
             }
-            p.window
-        };
-        if (i < count) != (i < g.count) {
-            gtk_widget_set_visible(win, (i < count) as i32);
+        }
+        if i >= count && i < g.count {
+            let wins: Vec<_> = pet.borrow().views.iter().map(|v| v.win).collect();
+            for win in wins {
+                gtk_widget_set_visible(win, 0)
+            }
         }
     }
     if g.count != count {
@@ -150,7 +157,9 @@ unsafe extern "C" fn sync(data: Gpointer) -> Gboolean {
                 let j = ids[g.pets[0].borrow_mut().rng.next_u32() as usize % ids.len()];
                 let mut a = g.pets[i].borrow_mut();
                 let mut b = g.pets[j].borrow_mut();
-                g.rally = Some(ball::Rally::start([i, j], &mut a, &mut b));
+                if a.screen == b.screen {
+                    g.rally = Some(ball::Rally::start([i, j], &mut a, &mut b));
+                }
             }
         }
     }
@@ -183,7 +192,7 @@ unsafe extern "C" fn sync(data: Gpointer) -> Gboolean {
         let free = |p: &AppState| {
             matches!(p.state, State::Walk | State::Run | State::Sit) && p.reaction == 0.
         };
-        if free(&a) && free(&b) {
+        if a.screen == b.screen && free(&a) && free(&b) {
             meet(&mut a, &mut b);
             g.cooldown = 104 + a.rng.next_u32() % 100;
             g.pair += 1;
@@ -221,6 +230,7 @@ pub unsafe fn start(app: *mut GtkApplication) {
     });
     let pets = (0..4).map(|i| create_pet(app, i)).collect();
     let data = Box::into_raw(Box::new(Group {
+        app,
         pets,
         count: 0,
         cooldown: 3,
@@ -245,6 +255,7 @@ mod tests {
     #[test]
     fn friends_meet_and_greet() {
         let mut group = Group {
+            app: ptr::null_mut(),
             pets: vec![],
             count: 2,
             cooldown: 0,
@@ -331,7 +342,11 @@ impl Group {
                 let offset = pet.borrow_mut().rng.next_u32() as usize % self.count;
                 if let Some(j) = (0..self.count)
                     .map(|n| (n + offset) % self.count)
-                    .find(|&j| i != j && free(&self.pets[j].borrow()))
+                    .find(|&j| {
+                        i != j
+                            && pet.borrow().screen == self.pets[j].borrow().screen
+                            && free(&self.pets[j].borrow())
+                    })
                 {
                     music::arrange(&[pet, self.pets[j]], Music::Duo);
                     self.paired = Some((i, j, 32 + pet.borrow_mut().rng.next_u32() % 24));

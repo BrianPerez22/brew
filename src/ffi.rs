@@ -267,3 +267,12 @@ extern "C" {
         data: Gpointer,
     ) -> u32;
 }
+
+extern "C" {
+    pub fn gtk_layer_set_monitor(window: Gpointer, monitor: Gpointer);
+    pub fn gtk_layer_get_monitor(window: Gpointer) -> Gpointer;
+    pub fn g_list_model_get_n_items(list: Gpointer) -> u32;
+    pub fn gtk_window_destroy(window: Gpointer);
+    pub fn gdk_display_get_default() -> Gpointer;
+    pub fn g_get_monotonic_time() -> i64;
+}

@@ -2,6 +2,12 @@
 
 Todos los cambios notables de **Brew** se documentan en este archivo.
 
+## Sin publicar
+
+- Brew puede recorrer monitores contiguos y adaptarse al conectar o desactivar pantallas.
+- El arrastre en Hyprland conserva la posición del puntero al cambiar de escala entre monitores. El agarre, el balanceo y la caída tienen transiciones más suaves.
+- Se añadieron pruebas de arrastre, movimiento autónomo y disposición vertical de pantallas.
+
 ## [0.3.0] - 2026-12-21
 
 ### Novedades principales

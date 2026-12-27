@@ -25,12 +25,13 @@
 
 ## ✨ ¿Qué es Brew?
 
-**Brew** es una pequeña mascota interactiva para escritorios Wayland (probado en **Hyprland**). Vive en una ventana transparente diminuta (`layer-shell`) con textura suave, animaciones fluidas sincronizadas al refresco de tu monitor y un panel gráfico en GTK4 para personalizarlo en vivo.
+**Brew** es una pequeña mascota interactiva para escritorios Wayland (probado en **Hyprland**). Vive en una ventana transparente diminuta (`layer-shell`) con textura suave, animaciones fluidas y un panel gráfico en GTK4 para personalizarlo en vivo.
 
 ### Características principales
 
 - 🦊 **4 estilos / temas (y estilo individual por zorrito)**: `Automático`, `Otoñal`, `Winter` y `Azul` (`theme_1`..`theme_4` si usas varios). En modo automático, **Winter** (con gorrito navideño y bola de nieve) se activa en diciembre; el resto del año sigue tu fondo si tienes `~/.config/fondo-vivo/config.json`.
 - 🐾 **Hasta 4 zorritos con vida social**: caminan, corren, saltan en arco, se sientan, duermen, **juegan y se pasan la pelota/bola de nieve** entre ellos, se saludan y pueden **acurrucarse juntos a dormir** con un corazón.
+- 🖥️ **Varias pantallas**. Brew puede correr entre monitores contiguos. En Hyprland también puedes arrastrarlo entre pantallas con escalas distintas. Detecta los cambios de disposición sin reiniciar.
 - ✋ **Arrastrar y soltar**: mantén pulsado para levantarlo y moverlo donde quieras (se balancea en el aire); al soltarlo cae con gravedad y un pequeño rebote.
 - 💛 **Interactivo al hacer clic**: al tocarlo cambia de humor (`♥`, `!`, `?`, `z`). Si lo despiertas mientras duerme… **¡se enoja un ratito!**
 - 🎵 **4 modos de reacción a la música**: detecta reproducción activa vía MPRIS (`busctl`) y te deja elegir entre `Aleatorio`, `Bailar`, `Quietos` (con **audífonos** y notas) o `En pareja` (sincronizados al ritmo).
@@ -288,6 +289,7 @@ brew/
 │   ├── main.rs      # Lógica, estados, configuración y renderizado Cairo
 │   ├── ffi.rs       # Bindings FFI directos a GTK4 / layer-shell / Cairo
 │   ├── ball.rs      # Juego con pelota / bola de nieve y pases entre zorritos
+│   ├── screens.rs   # Monitores, coordenadas y movimiento entre pantallas
 │   ├── grab.rs      # Arrastrar y soltar (Hyprland /cursorpos + gravedad/rebote)
 │   ├── group.rs     # Coordinación de varios zorritos y detección MPRIS
 │   ├── music.rs     # Modos musicales (solo, audífonos, duo sincronizado)

@@ -302,7 +302,11 @@ pub fn tip(st: &AppState) -> (f64, f64) {
 impl Paper {
     unsafe fn shadows(&self, cr: *mut CairoT, st: &AppState) {
         let height = (st.jump_height() + st.grab.altitude(st.y)) / st.cfg.scale
-            + if st.grab.held { 68. } else { 0. };
+            + if st.grab.held {
+                68. * st.grab.amount
+            } else {
+                0.
+            };
         let fade = 1. / (1. + height / 68.);
         let softness = 1. - fade;
         let spot = |point: V, rx: f64, ry: f64, alpha: f64| {

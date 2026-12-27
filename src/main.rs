@@ -3,6 +3,7 @@ mod ffi;
 mod grab;
 mod group;
 mod music;
+mod screens;
 mod social;
 use music::Music;
 mod paper;
@@ -285,10 +286,11 @@ struct AppState {
     height: f64,
     last_frame_us: i64,
     cfg_timer: f64,
-    window: *mut GtkWindow,
+    views: Vec<screens::View>,
+    screen: screens::Screen,
+    crossing: bool,
     reaction: f64,
     mood: usize,
-    current_layer_overlay: bool,
 
     // Fox world kinematics
     x: f64,
@@ -338,10 +340,10 @@ struct AppState {
 }
 
 impl AppState {
-    fn new(window: *mut GtkWindow) -> Self {
+    fn new(_window: *mut GtkWindow) -> Self {
         let mut cfg = Config::default();
         cfg.reload_from_disk();
-        let layer_overlay = cfg.layer_overlay;
+
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -358,10 +360,11 @@ impl AppState {
             height: 1080.0,
             last_frame_us: 0,
             cfg_timer: 0.0,
-            window,
+            views: vec![],
+            screen: Default::default(),
+            crossing: false,
             reaction: 0.,
             mood: 3,
-            current_layer_overlay: layer_overlay,
 
             x: 360.0,
             y: 980.0,
@@ -498,6 +501,10 @@ impl AppState {
         );
     }
     fn pick_next_state(&mut self) {
+        self.crossing = false;
+        if self.views.len() > 1 && self.rng.f64() < 0.22 && self.travel() {
+            return;
+        }
         if self.t >= self.next_play {
             self.play();
             return;
@@ -591,19 +598,6 @@ impl AppState {
             if old_scale != self.cfg.scale && self.state != State::Leap {
                 self.y = self.y.clamp(self.min_y(), self.ground_y());
                 self.target_y = self.target_y.clamp(self.min_y(), self.ground_y());
-            }
-            if self.cfg.layer_overlay != self.current_layer_overlay {
-                self.current_layer_overlay = self.cfg.layer_overlay;
-                unsafe {
-                    gtk_layer_set_layer(
-                        self.window,
-                        if self.current_layer_overlay {
-                            GTK_LAYER_SHELL_LAYER_OVERLAY
-                        } else {
-                            GTK_LAYER_SHELL_LAYER_BOTTOM
-                        },
-                    );
-                }
             }
         }
 
@@ -813,9 +807,9 @@ impl AppState {
             }
         }
 
-        self.x = self.x.clamp(self.min_x(), self.max_x());
         self.vx = (self.x - old_x) / dt.max(0.001);
         self.vy = (self.y - old_y) / dt.max(0.001);
+        self.check_crossing();
         // Yaw follows the travel direction. Take the shortest arc, even across ±pi.
         let goal = match self.state {
             State::Music => self.music_yaw(),
@@ -986,37 +980,26 @@ unsafe extern "C" fn on_draw(
 ) {
     let st_rc = &*(data as *const RefCell<AppState>);
     let mut st = st_rc.borrow_mut();
+    if let Some(v) = st.views.iter().find(|v| v.area == area) {
+        if v.screen != st.screen {
+            let x = st.screen.x + st.x - v.screen.x;
+            let y = st.screen.y + st.y - v.screen.y;
+            let sc = st.cfg.scale;
+            if x + 136. * sc <= 0.
+                || x - 136. * sc >= v.screen.w
+                || y + 30. * sc <= 0.
+                || y - 154. * sc >= v.screen.h
+            {
+                let surface = gtk_native_get_surface(gtk_widget_get_native(area));
+                let empty = cairo_region_create();
+                gdk_surface_set_input_region(surface, empty);
+                cairo_region_destroy(empty);
+                return;
+            }
+        }
+    }
     draw_scene(cr, &st);
     update_region(area, &mut st);
-}
-
-unsafe extern "C" fn on_tick(
-    widget: *mut GtkWidget,
-    frame_clock: *mut GdkFrameClock,
-    data: Gpointer,
-) -> Gboolean {
-    let st_rc = &*(data as *const RefCell<AppState>);
-    let mut st = st_rc.borrow_mut();
-    let now_us = gdk_frame_clock_get_frame_time(frame_clock);
-    if st.last_frame_us != 0 && now_us - st.last_frame_us < 32000 {
-        return 1;
-    }
-    let dt = if st.last_frame_us == 0 {
-        1.0 / 60.0
-    } else {
-        ((now_us - st.last_frame_us) as f64 / 1_000_000.0).clamp(0.001, 0.05)
-    };
-    st.last_frame_us = now_us;
-    st.step(dt);
-
-    // Move the tiny floating layer-shell window smoothly across the desktop!
-    let mx = st.win_origin_x().round() as c_int;
-    let my = st.win_origin_y().round() as c_int;
-    gtk_layer_set_margin(st.window, GTK_LAYER_SHELL_EDGE_LEFT, mx);
-    gtk_layer_set_margin(st.window, GTK_LAYER_SHELL_EDGE_TOP, my);
-
-    gtk_widget_queue_draw(widget);
-    1 // G_SOURCE_CONTINUE
 }
 
 unsafe extern "C" fn on_map(widget: *mut GtkWidget, data: Gpointer) {
@@ -1054,11 +1037,7 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
     let css_str = CString::new("window, .background { background: transparent; }").unwrap();
     gtk_css_provider_load_from_string(css, css_str.as_ptr());
 
-    let win = gtk_application_window_new(app);
-    gtk_window_set_title(win, CString::new("Brew").unwrap().as_ptr());
-    gtk_window_set_decorated(win, 0);
-
-    let display = gtk_widget_get_display(win);
+    let display = gdk_display_get_default();
     gtk_style_context_add_provider_for_display(
         display,
         css,
@@ -1066,27 +1045,14 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
     );
     g_object_unref(css);
 
-    let state = Box::into_raw(Box::new(RefCell::new(AppState::new(win)))) as Gpointer;
-    let (initial_overlay, win_w, win_h, init_mx, init_my) = {
-        let mut st = (*((state) as *const RefCell<AppState>)).borrow_mut();
-        // Query real monitor size via GDK
-        let monitors = gdk_display_get_monitors(display);
-        if !monitors.is_null() {
-            let mon = g_list_model_get_item(monitors, 0);
-            if !mon.is_null() {
-                let mut geom = GdkRectangle::default();
-                gdk_monitor_get_geometry(mon, &mut geom);
-                if geom.width > 0 && geom.height > 0 {
-                    st.grab.origin = (geom.x as f64, geom.y as f64);
-                    st.width = geom.width as f64;
-                    st.height = geom.height as f64;
-                }
-                g_object_unref(mon);
-            }
-        }
+    let pet = Box::leak(Box::new(RefCell::new(AppState::new(ptr::null_mut()))));
+    pet.borrow_mut().cfg.index = index;
+    pet.borrow_mut().cfg.reload_from_disk();
+    screens::refresh(pet, app);
+    {
+        let mut st = pet.borrow_mut();
         st.x = (st.width * (0.2 + index as f64 * 0.2)).clamp(st.min_x(), st.max_x());
-        st.cfg.index = index;
-        st.cfg.reload_from_disk();
+
         st.t = st.rng.range(0., 45.);
         st.tempo = st.rng.range(0.82, 1.22);
         st.breath_phase = st.rng.range(0., 6.28);
@@ -1098,7 +1064,25 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
             st.state = State::Walk;
         }
         st.y = st.ground_y();
+        st.initialized = true;
         st.target_y = st.y;
+    }
+    g_timeout_add(16, screens::frame, ptr::from_ref(pet) as Gpointer);
+    pet
+}
+
+unsafe fn create_view(
+    app: Gpointer,
+    pet: &RefCell<AppState>,
+    monitor: Gpointer,
+) -> (Gpointer, Gpointer) {
+    let win = gtk_application_window_new(app);
+    gtk_window_set_title(win, CString::new("Brew").unwrap().as_ptr());
+    gtk_window_set_decorated(win, 0);
+
+    let state = ptr::from_ref(pet) as Gpointer;
+    let (initial_overlay, win_w, win_h, init_mx, init_my) = {
+        let st = pet.borrow();
         (
             st.cfg.layer_overlay,
             st.win_w().round() as c_int,
@@ -1110,6 +1094,7 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
 
     gtk_window_set_default_size(win, win_w, win_h);
     gtk_layer_init_for_window(win);
+    gtk_layer_set_monitor(win, monitor);
     let ns = CString::new("brew-fox").unwrap();
     gtk_layer_set_namespace(win, ns.as_ptr());
     gtk_layer_set_layer(
@@ -1130,7 +1115,7 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
     let area = gtk_drawing_area_new();
     grab::connect(area, state);
     gtk_drawing_area_set_draw_func(area, Some(on_draw), state, None);
-    gtk_widget_add_tick_callback(area, Some(on_tick), state, None);
+
     let map_sig = CString::new("map").unwrap();
     g_signal_connect_data(
         win,
@@ -1142,7 +1127,7 @@ unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell
     );
 
     gtk_window_set_child(win, area);
-    &*(state as *const RefCell<AppState>)
+    (win, area)
 }
 
 mod preview;

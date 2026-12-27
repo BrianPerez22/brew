@@ -67,9 +67,12 @@ impl Ball {
             self.vz = -self.vz.abs() * 0.6;
         }
     }
-    unsafe fn show(&self, overlay: bool) {
+    unsafe fn show(&self, overlay: bool, monitor: Gpointer) {
         if self.window.is_null() {
             return;
+        }
+        if gtk_layer_get_monitor(self.window) != monitor {
+            gtk_layer_set_monitor(self.window, monitor);
         }
         gtk_layer_set_layer(
             self.window,
@@ -177,7 +180,7 @@ impl Rally {
             ball.advance(dt, p.width, p.height);
             ball.vx *= (-3. * dt).exp();
             ball.vy *= (-3. * dt).exp();
-            ball.show(p.cfg.layer_overlay);
+            ball.show(p.cfg.layer_overlay, p.screen.id);
             if !players.iter().all(|p| arrived(p)) || ball.z > 2. {
                 return true;
             }
@@ -220,7 +223,7 @@ impl Rally {
         ball.advance(dt, p.width, p.height);
         let depth = ((ball.y - self.far) / (self.near - self.far)).clamp(0., 1.);
         ball.scale = (p.cfg.scale * (0.84 + 0.64 * depth)).clamp(0.4, 1.55);
-        ball.show(p.cfg.layer_overlay);
+        ball.show(p.cfg.layer_overlay, p.screen.id);
         for p in players {
             p.tap = p.tap.max(
                 if (ball.x - p.x).abs() < 60. * p.cfg.scale && (ball.y - p.y).abs() < 26. {

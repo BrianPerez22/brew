@@ -15,7 +15,9 @@ pub fn arrange(pets: &[&RefCell<AppState>], mode: Music) {
         return;
     }
     for (idx, pair) in pets.chunks(2).enumerate() {
-        let duo = mode == Music::Duo && pair.len() == 2;
+        let duo = mode == Music::Duo
+            && pair.len() == 2
+            && pair[0].borrow().screen == pair[1].borrow().screen;
         let mut center = (0., 0.);
         let mut left = 0;
         if duo {
