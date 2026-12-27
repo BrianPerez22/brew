@@ -6,7 +6,7 @@
 
 **Tu zorrito compañero de escritorio para Wayland / Hyprland**
 
-*Ligero, interactivo, escrito en **Rust puro sin crates externos** + GTK4 + `gtk4-layer-shell` + Cairo*
+*Ligero, interactivo, escrito en **Rust** + GTK4 + `gtk4-layer-shell` + Cairo*
 
 [![Version](https://img.shields.io/badge/version-0.3.0-b5a4ff)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -35,7 +35,8 @@
 - ✋ **Arrastrar y soltar**: mantén pulsado para levantarlo y moverlo donde quieras (se balancea en el aire); al soltarlo cae con gravedad y un pequeño rebote.
 - 💛 **Interactivo al hacer clic**: al tocarlo cambia de humor (`♥`, `!`, `?`, `z`). Si lo despiertas mientras duerme… **¡se enoja un ratito!**
 - 🎵 **4 modos de reacción a la música**: detecta reproducción activa vía MPRIS (`busctl`) y te deja elegir entre `Aleatorio`, `Bailar`, `Quietos` (con **audífonos** y notas) o `En pareja` (sincronizados al ritmo).
-- 🪶 **Ultraligero y nativo**: compilado en Rust puro enlazando directamente a las librerías del sistema (**0 crates externos**), usando una ventana `layer-shell` flotante pequeña y eficiente.
+- **Pantalla completa en Hyprland** — Brew se desvanece en cenizas en el monitor ocupado. Al salir, se reconstruye y alza el vuelo con alas y destellos.
+- 🪶 **Ultraligero y nativo**: compilado en Rust puro enlazando directamente a las librerías del sistema, usando una ventana `layer-shell` flotante pequeña y eficiente.
 - 🎛️ **Panel de control GTK4** (`brew-panel`): guarda y aplica los cambios en vivo automáticamente sin reiniciar.
 
 > 📋 Mira todas las novedades de esta versión en el [CHANGELOG](CHANGELOG.md).

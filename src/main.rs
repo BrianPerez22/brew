@@ -1,5 +1,7 @@
 mod ball;
+mod dust;
 mod ffi;
+mod fullscreen;
 mod grab;
 mod group;
 mod music;
@@ -903,7 +905,7 @@ unsafe fn wc_radial_bloom(cr: *mut CairoT, cx: f64, cy: f64, r: f64, color: Rgba
     cairo_pattern_destroy(g);
 }
 
-unsafe fn draw_scene(cr: *mut CairoT, st: &AppState, sc: f64) {
+unsafe fn draw_scene(cr: *mut CairoT, st: &AppState, sc: f64, sad: f64, flight: dust::Flight) {
 
     // 2. Watercolor fox painted inside an offscreen group so granulation stays strictly inside the fur
     // (window itself is a tiny floating surface, so no full-screen texture bandwidth waste!)
@@ -912,7 +914,7 @@ unsafe fn draw_scene(cr: *mut CairoT, st: &AppState, sc: f64) {
     cairo_translate(cr, -ox, -oy);
 
     // 1. Soft watercolor pigment-drop trail particles (drawn in world coordinates)
-    for sp in &st.sparks {
+    for sp in st.sparks.iter().filter(|_| flight.pose == 0.) {
         let a = sp.life.clamp(0.0, 1.0) * 0.78;
         let r = sp.r * (0.55 + 0.55 * sp.life);
         wc_radial_bloom(cr, sp.x, sp.y, r * 1.9, sp.color.with_a(a * 0.42));
@@ -924,14 +926,14 @@ unsafe fn draw_scene(cr: *mut CairoT, st: &AppState, sc: f64) {
 
     cairo_translate(cr, st.x, st.y);
     cairo_scale(cr, sc, sc);
-    paper::paint(cr, st);
+    paper::paint(cr, st, sad, flight);
 
     cairo_pop_group_to_source(cr);
     cairo_paint_with_alpha(cr, st.cfg.opacity);
     cairo_restore(cr);
 
     // 3. Soft floating Zzz while sleeping
-    if !st.znotes.is_empty() {
+    if sad + flight.pose == 0. && !st.znotes.is_empty() {
         let font = CString::new("Sans").unwrap();
         let zl = CString::new("z").unwrap();
         let zb = CString::new("Z").unwrap();
@@ -966,7 +968,9 @@ unsafe extern "C" fn update_region(widget: *mut GtkWidget, st: &mut AppState) {
     }
     let empty = cairo_region_create();
     let screen = st.views.iter().find(|v| v.area == widget).map_or(st.screen, |v| v.screen);
-    st.paper.borrow().region(st, empty, screen.logical(st.cfg.scale));
+    if !st.views.iter().any(|v| v.area == widget && v.fade > 0.) {
+        st.paper.borrow().region(st, empty, screen.logical(st.cfg.scale));
+    }
     gdk_surface_set_input_region(surface, empty);
     cairo_region_destroy(empty);
 }
@@ -999,7 +1003,8 @@ unsafe extern "C" fn on_draw(
             }
         }
     }
-    draw_scene(cr, &st, sc);
+    let view = st.views.iter().find(|v| v.area == area).copied().unwrap_or_default();
+    dust::draw(cr, &st, sc, view.fade, view.returning);
     update_region(area, &mut st);
 }
 
@@ -1031,6 +1036,7 @@ unsafe extern "C" fn pressed(_: Gpointer, _: i32, _: f64, _: f64, data: Gpointer
     st.sparks.clear();
 }
 unsafe extern "C" fn on_activate(app: *mut GtkApplication, _data: Gpointer) {
+    fullscreen::watch();
     group::start(app);
 }
 unsafe fn create_pet(app: *mut GtkApplication, index: usize) -> &'static RefCell<AppState> {

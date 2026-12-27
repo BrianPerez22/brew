@@ -116,25 +116,37 @@ pub fn run() {
             Some("blue") => st.cfg.theme_mode = "azul".into(),
             _ => {}
         }
-        let mut data = vec![0u32; 560 * 380];
+        let transition = kind == "dust" || kind == "rise";
+        let (width, height) = if transition { (720, 760) } else { (560, 380) };
+        let mut data = vec![0u32; (width * height) as usize];
         unsafe {
             let s = cairo_image_surface_create_for_data(
                 data.as_mut_ptr().cast(),
                 CAIRO_FORMAT_ARGB32,
-                560,
-                380,
-                560 * 4,
+                width,
+                height,
+                width * 4,
             );
             let c = cairo_create(s);
-            cairo_translate(c, 280., 310.);
+            cairo_translate(c, width as f64 / 2., if transition { 360. } else { 310. });
             cairo_scale(c, 2., 2.);
             if kind == "cuddle" {
                 cairo_translate(c, -60., -20.);
             }
-            paper::paint(c, &st);
+            if transition {
+                st.gait_phase = 0.;
+                st.yaw = 0.7;
+                st.tail_yaw = st.yaw;
+                cairo_translate(c, -st.win_w() * 0.5, -st.win_h() * 0.8);
+                let t = i as f64 / frames.saturating_sub(1).max(1) as f64;
+                let rise = kind == "rise";
+                dust::draw(c, &st, 1., if rise { 1. - t } else { t }, rise);
+            } else {
+                paper::paint(c, &st, 0., Default::default());
+            }
             if kind == "cuddle" {
                 cairo_translate(c, 120., 0.);
-                paper::paint(c, &mate);
+                paper::paint(c, &mate, 0., Default::default());
             }
             let name = CString::new(format!("brew-{i:03}.png")).unwrap();
             assert_eq!(cairo_surface_write_to_png(s, name.as_ptr()), 0);

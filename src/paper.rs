@@ -182,7 +182,9 @@ impl Paper {
                 self.paper[i] = match self.ink[i] {
                     0 => 0,
                     0x292447 | 0x8666e8 | 0x8ef9ff | INK | 0xfffdf0 | 0xdd1635 | 0xff3950
-                    | 0xffffff | 0xd6efff => 0xff000000 | self.ink[i],
+                    | 0xffffff | 0xd6efff | 0x72ceff | 0xff89a1 | 0xffedbc | 0xfffaf0 => {
+                        0xff000000 | self.ink[i]
+                    }
                     0xabcdef => 0xff000000 | colors[0],
                     _ => 0xff000000 | body,
                 };
@@ -299,14 +301,26 @@ pub fn tip(st: &AppState) -> (f64, f64) {
 }
 
 impl Paper {
-    unsafe fn shadows(&self, cr: *mut CairoT, st: &AppState) {
-        let height = (st.jump_height() + st.grab.altitude(st.y)) / st.logical_scale()
+    unsafe fn shadows(&self, cr: *mut CairoT, st: &AppState, flight: dust::Flight) {
+        if flight.pose > 0. {
+            cairo_save(cr);
+            cairo_translate(cr, 0., flight.lift);
+            cairo_scale(cr, 1., 0.22);
+            wc_radial_bloom(cr, 0., 0., 44., Rgba::hex(0x110f20, 0.18 * flight.pose));
+            cairo_restore(cr);
+            if flight.pose >= 1. {
+                return;
+            }
+        }
+        let lift = flight.lift;
+        let height = lift
+            + (st.jump_height() + st.grab.altitude(st.y)) / st.logical_scale()
             + if st.grab.held {
                 68. * st.grab.amount
             } else {
                 0.
             };
-        let fade = 1. / (1. + height / 68.);
+        let fade = (1. - flight.pose) / (1. + height / 68.);
         let softness = 1. - fade;
         let spot = |point: V, rx: f64, ry: f64, alpha: f64| {
             let world = point.yaw(st.yaw);
@@ -338,11 +352,53 @@ impl Paper {
             spot(tail(st, 0.65), 24., 6., 0.14 * rest * fade);
         }
     }
-    fn fox(&mut self, st: &AppState) {
+    // Shoulder, elbow and feather tips share the body's projection and depth buffer.
+    fn wings(&mut self, shoulder: V, flight: dust::Flight) {
+        for side in [-1., 1.] {
+            let root = shoulder + V(-5., 4., side * 10.);
+            let span = flight.spread;
+            let elbow = root + V(-7., 14. + 10. * flight.beat, side * 31.) * span;
+            for i in 0..6 {
+                let f = i as f64;
+                let tip = elbow
+                    + V(
+                        -14. + f,
+                        31. - 10. * f + 17. * flight.beat,
+                        side * (56. - 6. * f),
+                    ) * span;
+                let mid = elbow.mix(tip, 0.57) + V(1., -6., 0.) * span;
+                self.tube(&[
+                    (root, 8. * span, 0xffedbc),
+                    (elbow + V(f, -3. * f * span, 0.), 9. * span, 0xffedbc),
+                    (mid, 6. * span, if i % 2 == 0 { 0xfffaf0 } else { 0xffedbc }),
+                    (tip, 0.4 * span, 0xfffaf0),
+                ]);
+            }
+            self.tube(&[
+                (root, 10. * span, 0xffedbc),
+                (elbow, 10. * span, 0xfffaf0),
+                (elbow + V(1., 6., side * 20.) * span, 1. * span, 0xffedbc),
+            ]);
+        }
+    }
+
+    fn fox(&mut self, st: &AppState, sad: f64, flight: dust::Flight) {
+        let happy = flight.pose;
         self.ink.fill(0);
         self.z.fill(-999.);
-        (self.sin, self.cos) = st.yaw.sin_cos();
+        let turn = PI / 2. - st.yaw;
+        let yaw = if happy == 1. {
+            PI / 2.
+        } else {
+            st.yaw + happy * turn.sin().atan2(turn.cos())
+        };
+        (self.sin, self.cos) = yaw.sin_cos();
         let (hip, neck, stride) = posture(st);
+        let hip = hip.mix(V(-13., 29., 0.), happy);
+        let neck = neck.mix(V(10., 56., 0.), happy);
+        if flight.spread > 0. {
+            self.wings(hip.mix(neck, 0.79), flight);
+        }
         let sit = st.sit_blend;
         let nap = st.sleep_blend;
         let run = st.run_blend;
@@ -357,7 +413,7 @@ impl Paper {
             let u = i as f64 / 14.;
             let r = 5. * (1. - u) + 17. * (u * PI).sin().max(0.).powf(0.78) * (0.67 + u * 0.58);
             brush.push((
-                tail(st, u),
+                tail(st, u).mix(hip + V(-55. * u, -13. * u + 12. * u * u, 45. * u), happy),
                 r,
                 if i >= 11 {
                     0xabcdef
@@ -429,8 +485,15 @@ impl Paper {
                         side * 3.,
                     );
                 paw = paw.mix(dangling, st.grab.amount);
+                let tucked = if front {
+                    V(28., 36., side * 13.)
+                } else {
+                    V(1., 10., side * 15.)
+                };
+                paw = paw.mix(tucked, happy);
                 self.feet[(side > 0.) as usize * 2 + front as usize] = paw + V(2., 0., 0.);
                 let knee = base.mix(paw, 0.5) + V(-sign * (5. + lift * 0.3 + sit * 4.), 2., 0.);
+                let knee = knee.mix(base.mix(tucked, 0.5) + V(-5., 1., side * 5.), happy);
                 let ankle = knee.mix(paw, 0.48);
                 self.tube(&[
                     (base, 9., fur),
@@ -439,6 +502,10 @@ impl Paper {
                     (paw, 3.9, PAW),
                 ]);
                 self.oval(paw + V(2., 0., 0.), V(6.4, 4.4, 4.8), 0., PAW);
+                if front && happy > 0. {
+                    self.oval(paw + V(5., 0., 0.), V(5., 6., 5.) * happy, 0., 0xfffaf0);
+                    self.oval(paw + V(9., 0., 0.), V(2., 3., 3.) * happy, 0., 0xff89a1);
+                }
             }
         }
         self.oval(hip, V(21., 20., 18.), 0., fur);
@@ -458,7 +525,7 @@ impl Paper {
                 + 0.32 * (st.t * 1.65).sin() * (1. - run)
                 - nap * 0.85
         };
-        if st.grab.amount > 0. {
+        if st.grab.amount > 0. && happy == 0. {
             let k = st.grab.amount;
             self.tube(&[
                 (neck + V(-10., 1., 0.), 13., fur),
@@ -486,10 +553,15 @@ impl Paper {
         } else {
             0.
         };
+        let turn = PI / 2. - st.yaw - look;
+        let look = (look + sad * turn.sin().atan2(turn.cos())) * (1. - happy);
+        let h = h.mix(neck + V(11., 24., 0.), happy) + V(0., sad * (nap * 14. - 4.), 0.);
+        let pitch = (1. - happy) * lerp(pitch, -0.09, sad) - 0.21 * happy;
         let (sn, cs) = pitch.sin_cos();
         let at = |x, y, z| h + V(cs * x + sn * y, cs * y - sn * x, z).yaw(look);
         if st.cfg.december {
             let swing = (st.t * 5.).sin() * 3. + run * (st.gait_phase * 2.).sin() * 3.;
+            let swing = (1. - happy) * swing + happy * flight.beat * 2.;
             let pom = at(-28. + swing, 29. + swing, 23.);
             self.tube(&[
                 (at(0., 21., 0.), 20., 0xdd1635),
@@ -501,7 +573,7 @@ impl Paper {
             self.oval(at(0., 20., 0.), V(24., 6., 26.), look, 0xffffff);
             self.oval(pom, V(8., 8., 8.), 0., 0xffffff);
         }
-        if st.music == Music::Listen {
+        if st.music == Music::Listen && happy == 0. {
             for side in [-1., 1.] {
                 self.tube(&[
                     (at(1., 1., side * 32.), 3., 0x292447),
@@ -540,10 +612,13 @@ impl Paper {
                     },
                 s * (28. + 7. * twitch),
             );
+            let tip = tip
+                .mix(at(-8., 9., s * 47.), sad)
+                .mix(at(-7., 43., s * 28.), happy);
             let left = at(7., 15., s * 7.);
             let right = at(3., 5., s * 28.);
             let back = at(-16., 10., s * 16.);
-            let ridge = at(1., 31., s * 20.);
+            let ridge = at(1., 31. - 19. * sad, s * (20. + 15. * sad));
             self.tri(tip, left, right, shade);
             self.tri(tip, left, back, fur);
             self.tri(tip, right, back, shade);
@@ -568,15 +643,45 @@ impl Paper {
                             ANGRY => -0.55,
                             _ => 0.,
                         });
-            self.oval(eye, V(3.85, 1. + open * 4.65, 4.05), look, INK);
-            if st.mood == ANGRY && st.feel() > 0.15 {
+            if happy > 0.4 {
+                self.tube(&[
+                    (at(24., 0., s * 10.), 1.5, INK),
+                    (at(25., 4., s * 16.), 2.3, INK),
+                    (at(23., 0., s * 22.), 1.5, INK),
+                ]);
+                self.oval(at(23., -5., s * 19.), V(2., 2.5, 4.), look, 0xff89a1);
+                continue;
+            }
+            let open = lerp(open, 1.35, sad);
+            self.oval(
+                eye,
+                V(3.85 + sad, 1. + open * 4.65, 4.05 + 1.6 * sad),
+                look,
+                INK,
+            );
+            if sad > 0.05 {
+                let r = 1.8 * sad;
+                self.tube(&[
+                    (at(24., 14., s * 10.), r, INK),
+                    (at(24., 10., s * 17.), r, INK),
+                    (at(22., 9., s * 21.), r * 0.6, INK),
+                ]);
+                let tear = at(24., -4. - sad * 5., s * 18.);
+                self.oval(tear, V(3., 4.2, 3.) * sad, look, 0x72ceff);
+                self.oval(
+                    tear + V(2.6, 1., 0.).yaw(look),
+                    V(1., 1., 1.) * sad,
+                    look,
+                    0xffffff,
+                );
+            } else if st.mood == ANGRY && st.feel() > 0.15 {
                 let brow = |u: f64| at(24., 4. + u * 3.5 * st.feel(), s * (16. + u * 5.));
                 self.tube(&[(brow(-1.), 1.7, INK), (brow(1.), 1.7, INK)]);
             }
             if open > 0.35 {
                 self.oval(
-                    eye + V(2.55, open * 2.35, s * 1.75).yaw(look),
-                    V(1.45, 1.45, 1.45),
+                    eye + V(2.55 + 1.7 * sad, open * 2.35, s * 1.75).yaw(look),
+                    V(1.45, 1.45, 1.45) * (1. + sad * 0.45),
                     0.,
                     0xfffdf0,
                 );
@@ -598,18 +703,30 @@ impl Paper {
         self.tri(at(24., 6., 0.), at(33., -6., -4.), at(33., -6., 4.), amber);
         self.oval(at(33., -7., 0.), V(4.5, 3.9, 5.4), look, INK);
         self.oval(at(35., -4.2, 0.), V(1., 0.7, 1.8), 0., 0xc59585);
+        if sad > 0.05 {
+            self.tube(&[
+                (at(32., -16., -6.), sad, INK),
+                (at(34., -13., 0.), 1.5 * sad, INK),
+                (at(32., -16., 6.), sad, INK),
+            ]);
+        }
+        if happy > 0.4 {
+            self.oval(at(32., -13., 0.), V(3., 5., 6.), look, INK);
+            self.oval(at(35., -15., 0.), V(1., 2., 3.6), look, 0xff89a1);
+        }
         self.finish(blue, st.cfg.active_theme() == "winter");
     }
 }
 
-pub unsafe fn paint(cr: *mut CairoT, st: &AppState) {
+pub unsafe fn paint(cr: *mut CairoT, st: &AppState, sad: f64, flight: dust::Flight) {
+    let happy = flight.pose;
     let mut p = st.paper.borrow_mut();
     let scale = if st.cfg.scale < 0.8 { 1.25 } else { 2. };
     if p.scale != scale {
         *p = Paper::new(scale);
     }
-    p.fox(st);
-    p.shadows(cr, st);
+    p.fox(st, sad, flight);
+    p.shadows(cr, st, flight);
     let surf = cairo_image_surface_create_for_data(
         p.paper.as_mut_ptr().cast(),
         CAIRO_FORMAT_ARGB32,
@@ -624,6 +741,9 @@ pub unsafe fn paint(cr: *mut CairoT, st: &AppState) {
     cairo_paint(cr);
     cairo_restore(cr);
     cairo_surface_destroy(surf);
+    if sad + happy > 0. {
+        return;
+    }
     if st.state == State::Play {
         st.solo.paint(st, cr);
     }
@@ -765,4 +885,30 @@ fn dancing(st: &AppState) -> bool {
     st.music != Music::Off
         && st.reaction == 0.
         && !matches!(st.state, State::Sleep | State::Leap | State::Play)
+}
+
+#[test]
+fn flight_is_independent_of_previous_activity() {
+    let mut st = AppState::new(ptr::null_mut());
+    let mut paper = Paper::new(1.25);
+    let flight = dust::Flight::at(0.57);
+    paper.fox(&st, 0., flight);
+    let reference = paper.paper.clone();
+    for state in [State::Sleep, State::Play, State::Leap, State::Music] {
+        st.state = state;
+        st.sleep_blend = if state == State::Sleep { 1. } else { 0. };
+        st.music = if state == State::Music {
+            Music::Listen
+        } else {
+            Music::Off
+        };
+        st.yaw = -2.4;
+        st.tail_yaw = 1.2;
+        st.t = 3.8;
+        st.gait_phase = 2.1;
+        st.run_blend = 0.;
+        st.ear_twitch = 0.7;
+        paper.fox(&st, 0., flight);
+        assert!(reference == paper.paper);
+    }
 }

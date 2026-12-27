@@ -4,6 +4,8 @@ Todos los cambios notables de **Brew** se documentan en este archivo.
 
 ## Sin publicar
 
+- En Hyprland, Brew detecta la pantalla completa por monitor con `serde_json`. Se despide entre cenizas y regresa con una pose de vuelo independiente de la actividad anterior.
+
 - Brew puede recorrer monitores contiguos y adaptarse al conectar o desactivar pantallas.
 - El arrastre en Hyprland conserva la posición del puntero al cambiar de escala entre monitores. El agarre, el balanceo y la caída tienen transiciones más suaves.
 - Se añadieron pruebas de arrastre, movimiento autónomo y disposición vertical de pantallas.

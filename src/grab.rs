@@ -29,7 +29,7 @@ pub struct Grab {
 
 // GTK reports motion relative to a moving layer surface. Ask Hyprland for
 // absolute coordinates only during a grab, with GTK coordinates as fallback.
-fn socket() -> Option<PathBuf> {
+pub(super) fn socket() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr");
     if let Some(id) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
         return Some(dir.join(id).join(".socket.sock"));

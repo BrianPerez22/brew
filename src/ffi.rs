@@ -261,6 +261,7 @@ extern "C" {
     pub fn g_date_time_unref(time: Gpointer);
 }
 extern "C" {
+    pub fn gtk_widget_set_opacity(widget: *mut GtkWidget, opacity: c_double);
     pub fn gtk_widget_set_visible(widget: *mut GtkWidget, visible: Gboolean);
     pub fn g_timeout_add(
         ms: u32,

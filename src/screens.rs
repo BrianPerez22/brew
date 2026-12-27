@@ -25,6 +25,9 @@ pub struct View {
     pub win: Gpointer,
     pub area: Gpointer,
     visible: bool,
+    pub fade: f64,
+    pub returning: bool,
+    pub opacity: f64,
 }
 
 // GDK and Hyprland both use logical desktop coordinates, including fractional scaling.
@@ -71,6 +74,9 @@ pub unsafe fn refresh(pet: &'static RefCell<AppState>, app: Gpointer) {
                 win,
                 area,
                 visible: false,
+                fade: 0.,
+                returning: false,
+                opacity: 1.,
             });
         }
     }
@@ -217,7 +223,10 @@ pub unsafe extern "C" fn frame(data: Gpointer) -> Gboolean {
         return 1;
     }
     p.last_frame_us = now;
-    p.step((elapsed as f64 / 1_000_000.).clamp(0.001, 0.05));
+    let leaving = p.views.iter().any(|v| v.screen == p.screen && v.fade > 0. && v.fade < 1.);
+    if !leaving || p.grab.down || p.grab.falling {
+        p.step((elapsed as f64 / 1_000_000.).clamp(0.001, 0.05));
+    }
     let (x, y) = (p.screen.x + p.win_origin_x(), p.screen.y + p.win_origin_y());
     let (w, h) = (p.win_w(), p.win_h() + 210.);
     let down = p.grab.down;
@@ -235,7 +244,10 @@ pub unsafe extern "C" fn frame(data: Gpointer) -> Gboolean {
             && cx - 136. * sc < s.w
             && cy + 30. * sc > 0.
             && cy - 154. * sc < s.h;
-        let visible = active == s || intersects || (down && v.visible);
+        let previous = v.fade;
+        v.opacity = fullscreen::fade(s, &mut v.fade, elapsed as f64 / 1_000_000.);
+        v.returning = v.fade < previous && v.fade > 0.;
+        let visible = v.opacity > 0. && (active == s || intersects || (down && v.visible));
         if visible || v.visible {
             v.visible = visible;
             updates.push((*v, mx, my, intersects));
