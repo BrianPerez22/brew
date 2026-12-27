@@ -194,7 +194,7 @@ impl Rally {
             ball.snow = players[0].cfg.december && players[0].rng.f64() < 0.5;
             ball.z = 0.;
             ball.vz = 0.;
-            ball.x = players[0].x + players[0].facing * 47. * players[0].cfg.scale;
+            ball.x = players[0].x + players[0].facing * 47. * players[0].logical_scale();
             ball.y = players[0].y;
         }
         self.time += dt;
@@ -207,7 +207,7 @@ impl Rally {
             let roll = self.passes % 3 == 0;
             ball.vz = if roll { 0. } else { p.rng.range(155., 335.) };
             let dest = &mut players[1 - self.from];
-            let tx = dest.x + dest.facing * 47. * dest.cfg.scale;
+            let tx = dest.x + dest.facing * 47. * dest.logical_scale();
             let ty = dest.y;
             self.travel =
                 ((ball.x - tx).hypot(ball.y - ty) / dest.rng.range(280., 410.)).clamp(1.18, 2.5);
@@ -222,11 +222,11 @@ impl Rally {
         let p = &players[0];
         ball.advance(dt, p.width, p.height);
         let depth = ((ball.y - self.far) / (self.near - self.far)).clamp(0., 1.);
-        ball.scale = (p.cfg.scale * (0.84 + 0.64 * depth)).clamp(0.4, 1.55);
+        ball.scale = p.screen.logical((p.cfg.scale * (0.84 + 0.64 * depth)).clamp(0.4, 1.55));
         ball.show(p.cfg.layer_overlay, p.screen.id);
         for p in players {
             p.tap = p.tap.max(
-                if (ball.x - p.x).abs() < 60. * p.cfg.scale && (ball.y - p.y).abs() < 26. {
+                if (ball.x - p.x).abs() < 60. * p.logical_scale() && (ball.y - p.y).abs() < 26. {
                     0.8
                 } else {
                     0.
@@ -332,7 +332,7 @@ impl Solo {
         if b.scale <= 0. {
             return;
         }
-        let sc = p.cfg.scale;
+        let sc = p.logical_scale();
         let k = b.scale / sc;
         cairo_save(cr);
         cairo_translate(cr, (b.x - p.x) / sc, (b.y - p.y) / sc);
@@ -352,7 +352,7 @@ impl Solo {
 }
 impl AppState {
     pub fn chase(&mut self, dt: f64) {
-        let sc = self.cfg.scale;
+        let sc = self.logical_scale();
         let s = &mut self.solo;
         let b = &mut s.ball;
         s.delay -= dt;
@@ -423,7 +423,7 @@ impl Rally {
         shared.area = area;
         let sign = if shared.x < a.x { -1. } else { 1. };
         let first_x =
-            (shared.x + shared.vx * 0.3 - sign * 47. * a.cfg.scale).clamp(a.min_x(), a.max_x());
+            (shared.x + shared.vx * 0.3 - sign * 47. * a.logical_scale()).clamp(a.min_x(), a.max_x());
         let side = if first_x + sign * 300. > a.max_x() || first_x + sign * 300. < a.min_x() {
             -sign
         } else {

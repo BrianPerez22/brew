@@ -23,7 +23,7 @@ pub fn arrange(pets: &[&RefCell<AppState>], mode: Music) {
         if duo {
             let a = pair[0].borrow();
             let b = pair[1].borrow();
-            let margin = 230. * a.cfg.scale;
+            let margin = 230. * a.logical_scale();
             center.0 = if pets.len() == 4 {
                 a.width * (0.27 + 0.46 * idx as f64)
             } else {
@@ -76,7 +76,7 @@ impl AppState {
     }
     pub fn move_to_music(&mut self, dt: f64) {
         let b = self.beat();
-        let sc = self.cfg.scale;
+        let sc = self.logical_scale();
         let (x, y) = match self.music {
             Music::Listen | Music::Off => return,
             Music::Duo => (

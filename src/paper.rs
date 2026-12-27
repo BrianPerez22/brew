@@ -189,8 +189,7 @@ impl Paper {
             }
         }
     }
-    pub unsafe fn region(&self, st: &AppState, region: *mut CairoRegionT) {
-        let sc = st.cfg.scale;
+    pub unsafe fn region(&self, st: &AppState, region: *mut CairoRegionT, sc: f64) {
         for y in 0..(184. * sc) as usize {
             let row = ((y as f64 + 0.5) * self.scale / sc) as usize * self.w;
             let mut start = None;
@@ -294,14 +293,14 @@ fn tail(st: &AppState, u: f64) -> V {
 pub fn tip(st: &AppState) -> (f64, f64) {
     let v = tail(st, 1.).yaw(st.yaw);
     (
-        st.x + st.cfg.scale * v.0,
-        st.y + st.cfg.scale * (v.2 * 0.2 - v.1 * 0.98),
+        st.x + st.logical_scale() * v.0,
+        st.y + st.logical_scale() * (v.2 * 0.2 - v.1 * 0.98),
     )
 }
 
 impl Paper {
     unsafe fn shadows(&self, cr: *mut CairoT, st: &AppState) {
-        let height = (st.jump_height() + st.grab.altitude(st.y)) / st.cfg.scale
+        let height = (st.jump_height() + st.grab.altitude(st.y)) / st.logical_scale()
             + if st.grab.held {
                 68. * st.grab.amount
             } else {

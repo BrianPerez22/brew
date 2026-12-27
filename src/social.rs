@@ -4,7 +4,7 @@ use super::*;
 pub fn nearby(pets: &[&RefCell<AppState>], i: usize, allow_game: bool) -> Option<usize> {
     let a = pets[i].borrow();
     let (x, y) = a.grab.release;
-    let sc = a.cfg.scale;
+    let sc = a.logical_scale();
     let mut nearest = None;
     let mut best = f64::INFINITY;
     for (j, cell) in pets.iter().enumerate() {
@@ -50,7 +50,7 @@ pub fn landed(
     let j = nearby(pets, i, allow_game)?;
     let mut a = pets[i].borrow_mut();
     let (x, y) = a.grab.release;
-    let sc = a.cfg.scale;
+    let sc = a.logical_scale();
 
     let mut b = pets[j].borrow_mut();
     if b.state == State::Play {
@@ -64,7 +64,7 @@ pub fn landed(
 }
 
 fn settle(a: &mut AppState, b: &mut AppState, angry: bool) {
-    let sc = a.cfg.scale;
+    let sc = a.logical_scale();
     let side = if a.x < b.x { 1. } else { -1. };
     let half = if angry { 68. } else { 60. } * sc;
     let mid = ((a.x + b.x) * 0.5).clamp(a.min_x() + half, a.max_x() - half);

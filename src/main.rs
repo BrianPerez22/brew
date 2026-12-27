@@ -412,23 +412,23 @@ impl AppState {
     }
 
     fn ground_y(&self) -> f64 {
-        (self.height - 56.0 * self.cfg.scale).max(160.0)
+        (self.height - 56.0 * self.logical_scale()).max(160.0)
     }
 
     fn min_x(&self) -> f64 {
-        130.0 * self.cfg.scale
+        130.0 * self.logical_scale()
     }
 
     fn max_x(&self) -> f64 {
-        (self.width - 130.0 * self.cfg.scale).max(self.min_x() + 80.0)
+        (self.width - 130.0 * self.logical_scale()).max(self.min_x() + 80.0)
     }
 
     fn min_y(&self) -> f64 {
-        (140.0 * self.cfg.scale).max(120.0)
+        (140.0 * self.logical_scale()).max(120.0)
     }
 
     fn win_w(&self) -> f64 {
-        360.0 * self.cfg.scale.max(1.)
+        360.0 * self.logical_scale().max(1.)
     }
 
     fn jump_height(&self) -> f64 {
@@ -441,7 +441,7 @@ impl AppState {
     }
 
     fn win_h(&self) -> f64 {
-        220.0 * self.cfg.scale.max(1.)
+        220.0 * self.logical_scale().max(1.)
     }
 
     fn win_origin_x(&self) -> f64 {
@@ -472,7 +472,7 @@ impl AppState {
         self.leap_sy = self.y;
         let dx = tx - self.x;
         let dy = ty - self.y;
-        let scale = self.cfg.scale;
+        let scale = self.logical_scale();
         let limit = (self.rng.range(140., 215.) * scale).min(180.);
         let fraction = (limit / dx.hypot(dy).max(1.)).min(1.);
         self.target_x = self.x + dx * fraction;
@@ -494,9 +494,9 @@ impl AppState {
         self.next_play = self.t + self.rng.range(24., 42.);
         self.facing = if self.x < self.width * 0.5 { 1. } else { -1. };
         self.solo = ball::Solo::new(
-            self.x + 44. * self.cfg.scale * self.facing,
+            self.x + 44. * self.logical_scale() * self.facing,
             self.y,
-            self.cfg.scale,
+            self.logical_scale(),
             self.snow,
         );
     }
@@ -593,16 +593,16 @@ impl AppState {
         self.cfg_timer += dt;
         if self.cfg_timer >= 1.0 {
             self.cfg_timer = 0.0;
-            let old_scale = self.cfg.scale;
+            let old_scale = self.logical_scale();
             self.cfg.reload_from_disk();
-            if old_scale != self.cfg.scale && self.state != State::Leap {
+            if old_scale != self.logical_scale() && self.state != State::Leap {
                 self.y = self.y.clamp(self.min_y(), self.ground_y());
                 self.target_y = self.target_y.clamp(self.min_y(), self.ground_y());
             }
         }
 
         let gy = self.ground_y();
-        let sc = self.cfg.scale;
+        let sc = self.logical_scale();
         if self.state != State::Sleep {
             self.cuddle = 0.;
         }
@@ -903,8 +903,7 @@ unsafe fn wc_radial_bloom(cr: *mut CairoT, cx: f64, cy: f64, r: f64, color: Rgba
     cairo_pattern_destroy(g);
 }
 
-unsafe fn draw_scene(cr: *mut CairoT, st: &AppState) {
-    let sc = st.cfg.scale;
+unsafe fn draw_scene(cr: *mut CairoT, st: &AppState, sc: f64) {
 
     // 2. Watercolor fox painted inside an offscreen group so granulation stays strictly inside the fur
     // (window itself is a tiny floating surface, so no full-screen texture bandwidth waste!)
@@ -966,7 +965,8 @@ unsafe extern "C" fn update_region(widget: *mut GtkWidget, st: &mut AppState) {
         return;
     }
     let empty = cairo_region_create();
-    st.paper.borrow().region(st, empty);
+    let screen = st.views.iter().find(|v| v.area == widget).map_or(st.screen, |v| v.screen);
+    st.paper.borrow().region(st, empty, screen.logical(st.cfg.scale));
     gdk_surface_set_input_region(surface, empty);
     cairo_region_destroy(empty);
 }
@@ -980,11 +980,12 @@ unsafe extern "C" fn on_draw(
 ) {
     let st_rc = &*(data as *const RefCell<AppState>);
     let mut st = st_rc.borrow_mut();
+    let mut sc = st.logical_scale();
     if let Some(v) = st.views.iter().find(|v| v.area == area) {
         if v.screen != st.screen {
             let x = st.screen.x + st.x - v.screen.x;
             let y = st.screen.y + st.y - v.screen.y;
-            let sc = st.cfg.scale;
+            sc = v.screen.logical(st.cfg.scale);
             if x + 136. * sc <= 0.
                 || x - 136. * sc >= v.screen.w
                 || y + 30. * sc <= 0.
@@ -998,7 +999,7 @@ unsafe extern "C" fn on_draw(
             }
         }
     }
-    draw_scene(cr, &st);
+    draw_scene(cr, &st, sc);
     update_region(area, &mut st);
 }
 

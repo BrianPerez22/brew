@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Screen {
+    pub scale: f64,
     pub id: Gpointer,
     pub x: f64,
     pub y: f64,
@@ -9,6 +10,11 @@ pub struct Screen {
     pub h: f64,
 }
 impl Screen {
+    pub fn logical(self, pixels: f64) -> f64 {
+        // Headless previews have no monitor.
+        if self.scale > 0. { pixels / self.scale } else { pixels }
+    }
+
     pub fn contains(self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
@@ -34,6 +40,7 @@ pub unsafe fn refresh(pet: &'static RefCell<AppState>, app: Gpointer) {
         gdk_monitor_get_geometry(id, &mut r);
         if r.width > 0 && r.height > 0 {
             screens.push(Screen {
+                scale: gdk_monitor_get_scale(id),
                 id,
                 x: r.x as f64,
                 y: r.y as f64,
@@ -91,6 +98,10 @@ pub unsafe fn refresh(pet: &'static RefCell<AppState>, app: Gpointer) {
 }
 
 impl AppState {
+    pub fn logical_scale(&self) -> f64 {
+        self.screen.logical(self.cfg.scale)
+    }
+
     pub fn follow_pointer(&mut self, x: f64, y: f64) {
         if let Some(dest) = self
             .views
@@ -134,7 +145,7 @@ impl AppState {
             .filter(|s| s.id != a.id)
         {
             let lo = a.y.max(b.y) + self.min_y();
-            let hi = (a.y + a.h).min(b.y + b.h) - 56. * self.cfg.scale;
+            let hi = (a.y + a.h).min(b.y + b.h) - 56. * self.logical_scale();
             let left = a.x.max(b.x) + self.min_x();
             let right = (a.x + a.w).min(b.x + b.w) - self.min_x();
             let (x, y) = if lo < hi && (a.x + a.w == b.x || b.x + b.w == a.x) {
@@ -210,12 +221,13 @@ pub unsafe extern "C" fn frame(data: Gpointer) -> Gboolean {
     let (x, y) = (p.screen.x + p.win_origin_x(), p.screen.y + p.win_origin_y());
     let (w, h) = (p.win_w(), p.win_h() + 210.);
     let down = p.grab.down;
-    let sc = p.cfg.scale;
+    let pixels = p.cfg.scale;
     let overlay = p.cfg.layer_overlay;
     let active = p.screen;
     let mut updates = Vec::new();
     for v in &mut p.views {
         let s = v.screen;
+        let sc = s.logical(pixels);
         let (mx, my) = (x - s.x, y - s.y);
         let cx = mx + w / 2.;
         let cy = my + (h - 210.) * 0.8;
@@ -258,6 +270,7 @@ mod tests {
     fn setup() -> AppState {
         let mut p = AppState::new(ptr::null_mut());
         let left = Screen {
+            scale: 1.,
             id: ptr::dangling_mut::<u8>().cast(),
             x: 0.,
             y: 0.,
@@ -265,6 +278,7 @@ mod tests {
             h: 1080.,
         };
         let right = Screen {
+            scale: 1.5,
             id: ptr::null_mut(),
             x: 1920.,
             y: 0.,
@@ -296,7 +310,8 @@ mod tests {
             p.follow_pointer(x, 300.);
             p.grab_step(0.016);
             assert_eq!(p.screen.x, origin);
-            assert!((p.x + origin - x - 16. * 0.53 * 0.64f64.cos()).abs() < 0.01);
+            assert!((p.logical_scale() * p.screen.scale - 0.53).abs() < 1e-9);
+            assert!((p.x + origin - x - 16. * p.logical_scale() * 0.64f64.cos()).abs() < 0.01);
         }
         p.drop_pet();
         for _ in 0..60 {

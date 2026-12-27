@@ -54,7 +54,7 @@ fn meet(a: &mut AppState, b: &mut AppState) {
     for (p, d) in [(a, side), (b, -side)] {
         p.state = State::Meet;
         p.state_timer = 2. + a_distance / (185. * p.cfg.speed);
-        p.target_x = (x - d * 54. * p.cfg.scale).clamp(p.min_x(), p.max_x());
+        p.target_x = (x - d * 54. * p.logical_scale()).clamp(p.min_x(), p.max_x());
         p.target_y = y;
         p.facing = d;
     }

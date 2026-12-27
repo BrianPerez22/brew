@@ -98,6 +98,7 @@ extern "C" {
     pub fn gdk_surface_set_input_region(surface: *mut GdkSurface, region: *mut CairoRegionT);
     pub fn gdk_frame_clock_get_frame_time(self_: *mut GdkFrameClock) -> i64;
     pub fn gdk_display_get_monitors(self_: *mut GdkDisplay) -> *mut c_void;
+    pub fn gdk_monitor_get_scale(monitor: Gpointer) -> f64;
     pub fn gdk_monitor_get_geometry(monitor: *mut c_void, geometry: *mut GdkRectangle);
 
     pub fn gtk_css_provider_new() -> *mut GtkCssProvider;

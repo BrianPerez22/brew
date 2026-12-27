@@ -91,7 +91,7 @@ impl AppState {
                     self.follow_pointer(x, y);
                 }
                 let (x, y) = self.grab.pointer;
-                let sc = self.cfg.scale;
+                let sc = self.logical_scale();
                 let global_x = x + self.grab.origin.0;
                 let movement = (global_x - self.grab.last_x) / sc;
                 self.grab.last_x = global_x;
@@ -135,7 +135,7 @@ impl AppState {
         }
         if self.grab.falling {
             self.x += (self.target_x - self.x) * (1. - (-dt * 12.).exp());
-            self.grab.speed += 1420. * self.cfg.scale * dt;
+            self.grab.speed += 1420. * self.logical_scale() * dt;
             self.y += self.grab.speed * dt;
             if self.y >= self.grab.floor {
                 self.y = self.grab.floor;
@@ -159,7 +159,7 @@ impl AppState {
             self.grab.held = false;
             self.grab.falling = true;
             self.grab.release = self.grab.pointer;
-            self.grab.floor = (self.y + 68. * self.cfg.scale).min(self.ground_y());
+            self.grab.floor = (self.y + 68. * self.logical_scale()).min(self.ground_y());
             self.grab.speed = 0.;
             self.grab.bounced = false;
             self.state = State::Sit;
